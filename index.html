@@ -4,8 +4,28 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light" />
-<meta name="description" content="Portofolio Maulana Ishaq — desainer dan kreator video." />
-<link rel="icon" href="data:," />
+<meta name="description" content="Portofolio Maulana Ishaq — desainer dan kreator video. Visual yang terasa hidup, ditulis pakai pena (digital)." />
+<meta name="theme-color" content="#f8f4ec" />
+<link rel="canonical" href="https://ishaqmaulana010-cloud.github.io/portofolio/" />
+<!-- favicon: mata pena navy di atas kertas krem, nempel di file ini -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23f8f4ec'/%3E%3Cpath d='M32 7 L47 35 L32 57 L17 35 Z' fill='%231e3a8a'/%3E%3Cpath d='M32 23 L32 46' stroke='%23f8f4ec' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='20' r='3.4' fill='%23f8f4ec'/%3E%3C/svg%3E" />
+<!-- pratinjau share (WhatsApp/Instagram/dll). Catatan upload: file
+     assets/og-image.jpg harus ikut ter-upload bareng index.html,
+     kalau nggak gambar pratinjaunya 404. -->
+<meta property="og:type" content="website" />
+<meta property="og:locale" content="id_ID" />
+<meta property="og:site_name" content="Maulana Ishaq" />
+<meta property="og:title" content="Maulana Ishaq — Portofolio" />
+<meta property="og:description" content="Portofolio Maulana Ishaq — desainer dan kreator video. Visual yang terasa hidup, ditulis pakai pena (digital)." />
+<meta property="og:url" content="https://ishaqmaulana010-cloud.github.io/portofolio/" />
+<meta property="og:image" content="https://ishaqmaulana010-cloud.github.io/portofolio/assets/og-image.jpg" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="Tulisan tangan navy 'portofolio' di atas kertas krem bertitik" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="Maulana Ishaq — Portofolio" />
+<meta name="twitter:description" content="Portofolio Maulana Ishaq — desainer dan kreator video. Visual yang terasa hidup, ditulis pakai pena (digital)." />
+<meta name="twitter:image" content="https://ishaqmaulana010-cloud.github.io/portofolio/assets/og-image.jpg" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link rel="preload" href="https://fonts.gstatic.com/s/dancingscript/v29/If2RXTr6YS-zF4S-kcSWSVi_szLgiuE.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="preload" href="https://fonts.gstatic.com/s/sacramento/v17/buEzpo6gcdjy0EiZMBUG4C0f_Q.woff2" as="font" type="font/woff2" crossorigin />
@@ -13,11 +33,53 @@
 <script>
   document.documentElement.classList.add("js","loading");
   try{ history.scrollRestoration = "manual"; }catch(e){}
-  /* jaring pengaman: kalau skrip utama gagal, layar loading jangan
-     mengunci halaman selamanya. Hitungannya cuma jalan selama
-     halaman beneran kelihatan — kalau halaman dimuat duluan di
-     belakang (kartu chat / tab lain), animasi masuknya jangan
-     keburu dibatalkan sebelum sempat dilihat. */
+  /* Jaring pengaman: kalau skrip utama gagal jalan (error, browser
+     jadul, file kepotong), halaman jangan terkunci di layar loading
+     kosong dan teksnya jangan ikut hilang. Halaman ditampilkan apa
+     adanya tanpa animasi pena: semua teks, foto, dan garis langsung
+     kelihatan, tombol yang butuh JS disembunyikan.
+     Pengaman ini cuma berlaku SEBELUM animasi masuk pertama kali
+     selesai — sesudah itu error apa pun nggak boleh membatalkan
+     pena/penghapus yang lagi jalan normal. */
+  function revealStaticPage(){
+    if (window.__staticFallback || window.__loaderEverDone) return;
+    window.__staticFallback = true;
+    window.__loaderDone = true;
+    document.documentElement.classList.remove("loading", "js");
+    ["loader","pen","eraser","plane","planeShadow","trail",
+     "replay","replayLoader","copyEmail"].forEach(function(id){
+      var el = document.getElementById(id);
+      if (el) el.style.display = "none";
+    });
+    document.querySelectorAll(".flight-dot,.crumb").forEach(function(el){
+      el.remove();
+    });
+    document.querySelectorAll("[data-write],.photo,.rule").forEach(function(el){
+      el.classList.add("done", "in");
+      el.style.clipPath = "none";
+      el.style.opacity = "1";
+      el.style.pointerEvents = "";
+      el.style.transform = "";
+    });
+    document.querySelectorAll(".w,.ink").forEach(function(el){
+      el.style.clipPath = "none";
+    });
+    document.querySelectorAll(".step .label ellipse").forEach(function(el){
+      el.style.strokeDashoffset = "0";
+    });
+    var heart = document.querySelector("footer .heart path");
+    if (heart){ heart.style.opacity = "1"; heart.style.strokeDashoffset = "0"; }
+  }
+  /* skrip utama error sebelum sempat siap = langsung tampilkan statis */
+  window.addEventListener("error", function(){
+    if (!window.__mainReady) revealStaticPage();
+  });
+  window.addEventListener("unhandledrejection", function(){
+    if (!window.__mainReady) revealStaticPage();
+  });
+  /* hitungannya cuma jalan selama halaman beneran kelihatan — kalau
+     halaman dimuat duluan di belakang (kartu chat / tab lain),
+     animasi masuknya jangan keburu dibatalkan sebelum sempat dilihat */
   var loaderVisibleMs = 0, loaderLastTick = Date.now();
   setTimeout(function tick(){
     if (window.__loaderDone) return;
@@ -25,12 +87,10 @@
     if (document.visibilityState === "visible")
       loaderVisibleMs += now - loaderLastTick;
     loaderLastTick = now;
-    if (loaderVisibleMs > 12000){
-      document.documentElement.classList.remove("loading");
-      var l = document.getElementById("loader");
-      if (l) l.style.display = "none";
-      var p = document.getElementById("pen");
-      if (p) p.style.opacity = "1";
+    /* skrip utama nggak kunjung siap, atau loading kelamaan macet */
+    if ((loaderVisibleMs > 4000 && !window.__mainReady) ||
+        loaderVisibleMs > 12000){
+      revealStaticPage();
       return;
     }
     setTimeout(tick, 500);
@@ -80,6 +140,7 @@
 
   /* ---------- pena (selalu kelihatan) ---------- */
   #pen{
+    display:none;
     position:fixed;left:60%;top:28%;z-index:90;
     width:56px;height:168px;pointer-events:none;
     transform-origin:28px 164px;transform:rotate(38deg);
@@ -90,10 +151,11 @@
   #pen svg{width:100%;height:100%;display:block;overflow:visible;transform-origin:50% 97%}
   /* pena baru muncul pas animasi loading mulai, biar nggak nongol
      di tempat parkir sebelum menyapu ke tulisan WELCOME */
-  html.js #pen{opacity:0}
+  html.js #pen{display:block;opacity:0}
 
   /* ---------- penghapus: datang pas scroll naik, di mana pun ---------- */
   #eraser{
+    display:none;
     position:fixed;left:60%;top:60%;z-index:91;
     width:104px;height:72px;pointer-events:none;opacity:0;
     transform-origin:26px 58px;transform:rotate(-14deg);
@@ -101,6 +163,7 @@
     will-change:left,top,transform,opacity;
     transition:opacity .18s ease;
   }
+  html.js #eraser{display:block}
   #eraser svg{width:100%;height:100%;display:block;overflow:visible;transform-origin:25% 82%}
   @media (max-width:640px){
     #pen{width:46px;height:138px;transform-origin:23px 135px}
@@ -127,10 +190,12 @@
 
   /* jejak titik-titik di tepi kanan, tumbuh ngikutin scroll */
   #trail{
+    display:none;
     position:fixed;right:16px;top:0;width:3px;height:0;z-index:5;pointer-events:none;
     background-image:radial-gradient(circle,var(--navy) 1.4px,transparent 1.6px);
     background-size:3px 14px;background-repeat:repeat-y;opacity:.4;
   }
+  html.js #trail{display:block}
 
   /* ---------- animasi loading masuk ----------
      Pena menulis WELCOME, menggambar pesawat kertas, masuk ke
@@ -141,12 +206,13 @@
   html.loading,html.loading body{overflow:hidden}
   #loader{
     position:fixed;inset:0;z-index:80;
-    display:flex;align-items:center;justify-content:center;
+    display:none;align-items:center;justify-content:center;
     background-color:var(--paper);
     background-image:radial-gradient(var(--dot) 1px, transparent 1.15px);
     background-size:28px 28px;
     transition:opacity .9s ease;
   }
+  html.js #loader{display:flex}
   #loader.fade{opacity:0;pointer-events:none}
   .welcome{
     /* "Welcome" huruf awal kapital saja + script yang jelas bentuk
@@ -165,11 +231,13 @@
   }
   @keyframes skipIn{to{opacity:.55}}
   #plane{
+    display:none;
     position:fixed;left:0;top:0;z-index:86;pointer-events:none;opacity:0;
     width:clamp(136px,36vw,200px);aspect-ratio:200/140;
     filter:drop-shadow(4px 10px 10px rgba(22,41,107,.16));
     will-change:left,top,transform,opacity;
   }
+  html.js #plane{display:block}
   #plane svg{width:100%;height:100%;display:block;overflow:visible}
   #plane .facet{fill-opacity:0;transition:fill-opacity .55s ease}
   #plane.solid .facet{fill-opacity:1}
@@ -178,11 +246,13 @@
   #plane .nose-dot{opacity:0;transition:opacity .4s ease .15s}
   #plane.solid .nose-dot{opacity:1}
   #planeShadow{
+    display:none;
     position:fixed;left:0;top:0;z-index:83;pointer-events:none;opacity:0;
     height:18px;border-radius:50%;background:rgba(30,58,138,.20);
     filter:blur(7px);transform:translate(-50%,-50%);
     will-change:left,top,width,opacity;
   }
+  html.js #planeShadow{display:block}
   .flight-dot{
     position:fixed;z-index:84;border-radius:50%;background:var(--navy);
     pointer-events:none;animation:flightDot .95s ease-out forwards;
@@ -205,10 +275,14 @@
     display:flex;align-items:baseline;justify-content:space-between;
     padding:24px clamp(22px,5vw,56px);
   }
-  .logo{font-family:var(--hand);font-weight:400;font-size:46px;line-height:1;color:var(--navy);text-decoration:none;transform:rotate(-2deg)}
+  .logo{position:relative;font-family:var(--hand);font-weight:400;font-size:46px;line-height:1;color:var(--navy);text-decoration:none;transform:rotate(-2deg)}
   nav{display:flex;gap:clamp(14px,3vw,30px)}
-  nav a{font-family:var(--sans);font-size:13.5px;font-weight:600;letter-spacing:.03em;color:var(--soft);text-decoration:none;padding:6px 2px}
+  nav a{position:relative;font-family:var(--sans);font-size:13.5px;font-weight:600;letter-spacing:.03em;color:var(--soft);text-decoration:none;padding:6px 2px}
   nav a:hover{color:var(--navy)}
+  /* area sentuh menu diperluas pakai lapisan tak kelihatan: di HP
+     targetnya jadi +-50px tinggi tanpa mengubah tampilan/spasi.
+     Lebar ekstra 6px per sisi masih di dalam celah antarmenu. */
+  .logo::after,nav a::after{content:"";position:absolute;inset:-13px -6px}
 
   /* ---------- hero: sesimple video ---------- */
   .hero{
@@ -477,8 +551,8 @@
 
     <article class="work">
       <span class="tag" data-write>website</span>
-      <h3 data-write><a href="https://ishaqmaulana010-cloud.github.io/portofolio/" target="_blank" rel="noopener">Portofolio Web ↗</a></h3>
-      <p data-write>Rumah digital pertamaku di internet — tempat karya dan cerita berkumpul, terus tumbuh seiring proyek baru lahir.</p>
+      <h3 data-write>Portofolio Web</h3>
+      <p data-write>Rumah digital pertamaku di internet — tempat karya dan cerita berkumpul, terus tumbuh seiring proyek baru lahir. Ini halaman yang lagi kamu buka.</p>
     </article>
   </section>
 
@@ -496,8 +570,8 @@
     </a>
     <div class="contact-row">
       <span class="what" data-write>email</span>
-      <span class="where" data-write>ishaqmaulana010@gmail.com</span>
-      <button id="copyEmail" type="button" data-write>salin</button>
+      <span class="where" id="emailText" data-write>ishaqmaulana010@gmail.com</span>
+      <button id="copyEmail" type="button" data-write aria-live="polite">salin</button>
     </div>
   </section>
 
@@ -510,12 +584,15 @@
   </svg>
   <span data-write>ditulis pakai pena (digital)</span>
   <span class="hint" data-write>psst… scroll ke atas di mana pun, penghapusnya datang</span>
-  <small data-write>© 2026 Maulana Ishaq</small>
+  <small data-write>© <span id="year">2026</span> Maulana Ishaq</small>
 </footer>
 
 <script>
 (function(){
   "use strict";
+  /* jaring pengaman di <head> sudah menampilkan halaman statis:
+     jangan hidupkan lagi animasinya di belakang layar */
+  if (window.__staticFallback) return;
 
   var pen = document.getElementById("pen");
   var eraser = document.getElementById("eraser");
@@ -597,6 +674,7 @@
   function animate(dur, fn, done){
     var myGen = gen, start = null;
     function frame(now){
+      if (window.__staticFallback) return;  /* mode statis: berhenti */
       if (myGen !== gen) return;            /* dibatalkan replay */
       if (!start) start = now;
       var t = Math.min(1, (now - start) / dur);
@@ -853,6 +931,7 @@
   /* ---------- antrean pena ---------- */
   var io = null;
   function enqueue(el, kind, pri){
+    if (window.__staticFallback) return;
     var key = el._id + ":" + kind;
     if (queued[key] || finished[key]) return;
     queued[key] = true;
@@ -970,6 +1049,7 @@
   var toolTarget = null;     /* titik yang dikejar alat di mode loop */
   var lastMoveAt = 0;        /* kapan terakhir scroll bergerak di mode loop */
   function idleLoop(now){
+    if (window.__staticFallback) return;
     if (loading){ requestAnimationFrame(idleLoop); return; }
     if (mode === "loop" && toolTarget){
       /* alat nempel di garis batas tinta; pas lagi menghapus dia
@@ -1222,6 +1302,7 @@
   });
 
   function onScroll(){
+    if (window.__staticFallback) return;
     if (loading) return;   /* halaman dikunci selama animasi masuk */
     var y = window.scrollY;
     var max = document.documentElement.scrollHeight - window.innerHeight;
@@ -1274,6 +1355,7 @@
     return new Promise(function(resolve, reject){
       var myGen = loaderGen, start = null;
       function frame(now){
+        if (window.__staticFallback){ reject(new Error("static")); return; }
         if (myGen !== loaderGen){ reject(new Error("skip")); return; }
         if (!start) start = now;
         var t = Math.min(1, (now - start) / dur);
@@ -1334,6 +1416,7 @@
     loaderFinished = true;
     loading = false;
     window.__loaderDone = true;
+    window.__loaderEverDone = true;
     document.documentElement.classList.remove("loading");
     /* disembunyikan, bukan dibuang: tombol "putar lagi animasi
        masuknya" memakai ulang elemen yang sama */
@@ -1628,18 +1711,70 @@
     setTimeout(enqueueIntro, 520);
   });
 
+  /* tahun footer ngikutin tahun berjalan, nggak basi di tahun baru.
+     Teksnya sudah dipecah pena jadi span .w, jadi yang diganti
+     isi span-nya biar animasi nulis/hapusnya tetap utuh. */
+  var yearEl = document.getElementById("year");
+  if (yearEl){
+    var yearWord = yearEl.querySelector(".w");
+    (yearWord || yearEl).textContent = String(new Date().getFullYear());
+  }
+
+  /* salin email: bilang "tersalin" cuma kalau beneran tersalin.
+     Clipboard API gagal (izin ditolak/browser jadul/http) -> coba
+     cara lama; itu pun gagal -> bilang gagal dan seleksi alamat
+     emailnya biar tinggal salin manual. */
   var copyBtn = document.getElementById("copyEmail");
+  var copyTimer = 0;
   copyBtn.addEventListener("click", function(){
     var email = "ishaqmaulana010@gmail.com";
     var w = copyBtn.querySelector(".w");
-    function ok(){
-      (w || copyBtn).textContent = "tersalin ✓";
-      setTimeout(function(){ (w || copyBtn).textContent = "salin"; }, 2200);
+    function say(msg){
+      (w || copyBtn).textContent = msg;
+      clearTimeout(copyTimer);
+      copyTimer = setTimeout(function(){
+        (w || copyBtn).textContent = "salin";
+      }, 2600);
     }
-    if (navigator.clipboard && navigator.clipboard.writeText)
-      navigator.clipboard.writeText(email).then(ok, ok);
-    else ok();
+    function legacyCopy(){
+      try {
+        var ta = document.createElement("textarea");
+        ta.value = email;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, email.length);
+        var done = document.execCommand("copy");
+        ta.remove();
+        return done;
+      } catch (e) { return false; }
+    }
+    function fail(){
+      say("gagal tersalin");
+      var emailEl = document.getElementById("emailText");
+      if (emailEl && window.getSelection && document.createRange){
+        var range = document.createRange();
+        range.selectNodeContents(emailEl);
+        var sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    }
+    function attempt(){
+      if (legacyCopy()) say("tersalin ✓"); else fail();
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText &&
+        window.isSecureContext)
+      navigator.clipboard.writeText(email).then(
+        function(){ say("tersalin ✓"); }, attempt);
+    else attempt();
   });
+
+  /* skrip utama beres disiapkan: jaring pengaman di <head> boleh
+     berhenti mengawasi (animasi masuk punya pengamannya sendiri) */
+  window.__mainReady = true;
 })();
 </script>
 </body>
