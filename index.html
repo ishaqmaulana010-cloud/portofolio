@@ -52,15 +52,29 @@
       if (el) el.style.display = "none";
     });
     /* lembaran buku jangan sampai tertinggal miring/sembunyi di mode statis */
-    document.querySelectorAll("header,.hero,main section,footer,.rule").forEach(function(el){
+    document.querySelectorAll("header,.hero,.sheet-wrap,main section,footer,.rule").forEach(function(el){
       el.style.transform = "";
       el.style.visibility = "";
       el.style.pointerEvents = "";
       el.style.position = "";
       el.style.left = ""; el.style.right = ""; el.style.top = "";
       el.style.zIndex = ""; el.style.width = "";
+      el.style.opacity = "";
+      el.style.backgroundColor = "";
+      el.style.backgroundImage = "";
+      el.style.backgroundSize = "";
+      el.style.backgroundPosition = "";
+    });
+    document.querySelectorAll("main [tabindex='-1'],footer [tabindex='-1']").forEach(function(el){
+      el.removeAttribute("tabindex");
     });
     document.querySelectorAll(".pin-spacer").forEach(function(el){ el.remove(); });
+    document.querySelectorAll(".page-fit").forEach(function(el){
+      el.style.transform = "";
+    });
+    document.querySelectorAll("main section,footer").forEach(function(el){
+      el.style.height = ""; el.style.minHeight = "";
+    });
     document.querySelectorAll(".flight-dot").forEach(function(el){
       el.remove();
     });
@@ -187,7 +201,7 @@
   /* jejak titik-titik di tepi kanan, tumbuh ngikutin scroll */
   #trail{
     display:none;
-    position:fixed;right:16px;top:0;width:3px;height:0;z-index:5;pointer-events:none;
+    position:fixed;right:16px;top:0;width:3px;height:0;z-index:14;pointer-events:none;
     background-image:radial-gradient(circle,var(--navy) 1.4px,transparent 1.6px);
     background-size:3px 14px;background-repeat:repeat-y;opacity:.4;
   }
@@ -501,6 +515,18 @@
   /* ---------- bagian-bagian: tenang, banyak ruang kosong ---------- */
   main section{max-width:720px;margin:0 auto;padding:8svh 26px 5svh;min-height:100svh;display:flex;flex-direction:column;justify-content:center}
   main section>*{width:100%}
+  /* isi tiap halaman dibungkus JS (.page-fit) lalu diskalakan
+     secukupnya kalau isinya lebih tinggi dari layar — mis.
+     "prosesku" di HP sempit/pendek atau monitor pendek — biar
+     halamannya pas tepat satu layar dan nggak ada segmen scroll
+     ke bawah di tengah halaman. Tanpa JS bungkusnya nggak ada
+     dan halaman tampil apa adanya. */
+  .page-fit{width:100%;flex:0 0 auto;transform-origin:50% 50%}
+  /* garis pemisah antarhalaman disembunyikan selama JS jalan:
+     1px-nya saja menggeser titik balik tiap lembaran dan
+     menyisakan segmen geser kecil di antara bukaan. Tanpa JS
+     garisnya tetap tampil seperti biasa. */
+  html.js .rule{display:none}
   h2.title{
     font-family:var(--script);font-weight:400;color:var(--navy);
     /* judul ikut menyusut di layar pendek-lebar (monitor + bilah
@@ -907,8 +933,10 @@
     /* naiknya cepat ngikutin scroll, turunnya pelan: gerakan
        scroll yang membuka halaman berikutnya ikut mempercepat
        tulisan di halaman itu, lalu temponya rileks balik elegan
-       selagi halamannya dibaca */
-    var tau = target > writeSpeed ? 70 : 1100;
+       selagi halamannya dibaca. Tapi kalau arah scroll dibalik
+       naik dengan cepat, temponya ikut cepat tenang lagi —
+       pena jangan tetap ngebut melawan arah tangan pembaca. */
+    var tau = target > writeSpeed ? 70 : (dy < -2 ? 300 : 1100);
     writeSpeed += (target - writeSpeed) * (1 - Math.exp(-dt / tau));
     if (target === 1 && writeSpeed < 1.01) writeSpeed = 1;
     var hurry = hurryOn ? writeSpeed > 1.3 : writeSpeed > 1.7;
@@ -945,32 +973,56 @@
 
   function ease(t){ return t < .5 ? 2*t*t : 1 - Math.pow(-2*t + 2, 2) / 2; }
 
-  function animate(dur, fn, done){
+  /* guard = penjaga keadaan pekerjaan pena, dicek tiap frame
+     SEBELUM tinta bergerak: scroll cepat naik-turun bisa mengubah
+     halaman yang lagi ditulisi jadi tertutup lembaran / sudah
+     kelewat / belum gilirannya dalam sekejap. Hasilnya:
+     "pause" = lembaran lagi menutup di atas ujung pena, tunggu
+     tanpa menghapus tinta; "abort" = tunda pekerjaan ini, tinta
+     separuh jalan disimpan dan dilanjutkan nanti; "finish" =
+     halaman sudah kelewat, tinta langsung jadi. Tanpa penjaga
+     ini pena tetap menulis menembus kertas yang sudah berbalik
+     atau menulis halaman yang sudah ditinggal scroll. */
+  function animate(dur, fn, done, guard){
     var myGen = gen, elapsed = 0, last = null;
     function frame(now){
       if (window.__staticFallback) return;  /* mode statis: berhenti */
       if (myGen !== gen) return;            /* dibatalkan replay */
       if (last === null) last = now;
+      if (guard){
+        var g = guard();
+        if (g === "pause"){
+          last = now;
+          requestAnimationFrame(frame);
+          return;
+        }
+        if (g === "abort" || g === "finish"){ done(g); return; }
+      }
       elapsed += (now - last) * writeSpeed; /* tempo ngikutin scroll turun */
       last = now;
       var t = Math.min(1, elapsed / dur);
       var r = fn(t);
       /* fn minta berhenti: false = sudah ke-scroll lewat (langsung jadi),
-         "below" = elemen keluar layar ke bawah (tunda, tulis nanti) */
-      if (r === false || r === "below"){ done(r); return; }
+         "below" = elemen keluar layar ke bawah (tunda, tulis nanti),
+         "abort" = keadaan berubah di tengah jalan (tunda, simpan tinta) */
+      if (r === false || r === "below" || r === "abort"){ done(r); return; }
       if (t < 1) requestAnimationFrame(frame); else done(true);
     }
     requestAnimationFrame(frame);
   }
 
   /* pena melesat ke titik berikutnya, blur kayak di video */
-  function flyTo(x, y, done){
+  function flyTo(x, y, done, guard){
     /* ujung pena jangan pernah keluar layar, walau tujuannya lagi ke-scroll */
     x = clamp(x, 40, window.innerWidth - 40);
     y = clamp(y, 70, window.innerHeight - 60);
     var sx = tip.x, sy = tip.y;
     var dist = Math.hypot(x - sx, y - sy);
-    if (dist < 26){ place(x, y, 38, 0); done(); return; }
+    if (dist < 26){
+      var g0 = guard ? guard() : null;
+      if (g0 === "abort" || g0 === "finish"){ done(g0); return; }
+      place(x, y, 38, 0); done(); return;
+    }
     /* antrean panjang: terbangnya makin ngebut biar nggak ketinggalan scroll */
     var dur = Math.max(110, clamp(dist * 0.72, 190, 540) / (1 + Math.min(queue.length, 8) * 0.45));
     animate(dur, function(t){
@@ -979,7 +1031,12 @@
       place(sx + (x - sx) * e, sy + (y - sy) * e - lift,
             38 + Math.sin(t * Math.PI) * 9,
             Math.sin(t * Math.PI) * 2.2);
-    }, function(){ place(x, y, 38, 0); done(); });
+    }, function(completed){
+      if (completed === "abort" || completed === "finish"){
+        done(completed); return;
+      }
+      place(x, y, 38, 0); done();
+    }, guard);
   }
 
   function park(viewX, viewY){
@@ -1091,90 +1148,172 @@
     return "in";
   }
 
-  function writeJob(el, done){
-    /* teks di halaman yang lagi dibalik: kalau lembarannya sudah
-       berbalik lewat tengah, tintanya langsung jadi saja — pena
-       jangan menulis di kertas yang sudah menghadap ke belakang */
-    var inSheet = el._page === activeFlip;
-    if (inSheet && flipCur > 0.12){ finishText(el); done(true); return; }
+  /* Penjaga keadaan satu pekerjaan pena (lihat animate di atas).
+     Keadaan halaman tujuan bisa berubah di tengah pekerjaan
+     kalau scroll dibalik cepat: lembaran menutup lagi di atas
+     halaman berikutnya, halaman yang lagi ditulis sudah
+     kelewat, atau scroll lompat ke halaman lain. Dulu keadaan
+     itu cuma dicek sekali pas pekerjaan mulai, jadi pena terus
+     menulis menembus kertas / di halaman yang sudah ditinggal,
+     dan tinta separuh jalan dihapus lalu ditulis ulang dari
+     nol pas pembaca balik — itu bug scroll cepat naik-turun.
+     Sekarang: "ok" lanjut, "pause" tunggu lembaran membuka
+     lagi, "abort" tunda sambil menyimpan tinta separuh jalan,
+     "finish" halaman sudah kelewat, tinta langsung jadi.
+     jobState + makeGuard didefinisikan di bagian antrean pena
+     di bawah (function declaration, terangkat ke sini). */
+  function writeJob(el, done, job){
+    var st0 = jobState(el);
+    if (st0 === "finish"){
+      el._revealPos = el._total; finishText(el); done(true); return;
+    }
+    if (st0 !== "ok"){ done(false); return; }
     var st = viewState(el);
-    if (st === "above"){ finishText(el); done(true); return; }
+    if (st === "above"){
+      el._revealPos = el._total; finishText(el); done(true); return;
+    }
     if (st === "below"){ done(false); return; }
-    var start = tipFor(el, 0);
-    flyTo(start.x, start.y, function(){
-      var st2 = viewState(el);
-      if (st2 === "above"){ finishText(el); done(true); return; }
-      if (st2 === "below"){ done(false); return; }
-      animate(durationFor(el), function(t){
-        if (inSheet && flipCur > 0.12){ finishText(el); return false; }
-        var st3 = viewState(el);
-        if (st3 === "above"){ finishText(el); return false; }
-        if (st3 === "below") return "below";
-        var charPos = t * el._total;
-        setReveal(el, charPos);
-        var tp = tipFor(el, charPos);
+    /* lanjutkan dari tinta separuh jalan, jangan ulang dari nol */
+    var startPos = clamp(el._revealPos || 0, 0, el._total);
+    if (startPos >= el._total){ finishText(el); done(true); return; }
+    var lastPos = startPos;
+    var start = tipFor(el, startPos);
+    var lastTipX = start.x;
+    var guard = makeGuard(el, job, function(){ return lastTipX; });
+    flyTo(start.x, start.y, function(flyDone){
+      if (flyDone === "finish"){
+        el._revealPos = el._total; finishText(el); done(true); return;
+      }
+      if (flyDone === "abort"){
+        el._revealPos = lastPos; done(false); return;
+      }
+      var st2 = jobState(el, lastTipX);
+      if (st2 === "finish"){
+        el._revealPos = el._total; finishText(el); done(true); return;
+      }
+      if (st2 !== "ok"){ el._revealPos = lastPos; done(false); return; }
+      var vs2 = viewState(el);
+      if (vs2 === "above"){
+        el._revealPos = el._total; finishText(el); done(true); return;
+      }
+      if (vs2 === "below"){ el._revealPos = lastPos; done(false); return; }
+      var dur = Math.max(160,
+        durationFor(el) * (el._total - startPos) / el._total);
+      animate(dur, function(t){
+        var vs3 = viewState(el);
+        if (vs3 === "above"){ finishText(el); return false; }
+        if (vs3 === "below") return "below";
+        lastPos = startPos + t * (el._total - startPos);
+        setReveal(el, lastPos);
+        var tp = tipFor(el, lastPos);
+        lastTipX = tp.x;
         place(tp.x, tp.y, tp.angle, 0);
       }, function(completed){
-        if (completed === "below"){ hideText(el); done(false); return; }
-        if (!completed){ done(true); return; }
+        if (completed === "abort" || completed === "below"){
+          /* tinta separuh jalan TETAP di kertas, dilanjutkan
+             nanti pas halamannya kebuka lagi */
+          el._revealPos = lastPos; done(false); return;
+        }
+        el._revealPos = el._total;
         finishText(el);
-        var tp = tipFor(el, el._total);
-        park(tp.endX + 12, tp.endY);
+        if (completed === true){
+          var tp = tipFor(el, el._total);
+          park(tp.endX + 12, tp.endY);
+        }
         done(true);
-      });
-    });
+      }, guard);
+    }, guard);
   }
 
-  function circleJob(el, done){
+  function circleJob(el, done, job){
     var ell = el.querySelector("ellipse");
     if (!ell){ done(true); return; }
+    function finishCircle(){
+      el._circleP = 1; ell.style.strokeDashoffset = "0";
+    }
+    var st0 = jobState(el);
+    if (st0 === "finish"){ finishCircle(); done(true); return; }
+    if (st0 !== "ok"){ done(false); return; }
     var st = viewState(el);
-    if (st === "above"){ ell.style.strokeDashoffset = "0"; done(true); return; }
+    if (st === "above"){ finishCircle(); done(true); return; }
     if (st === "below"){ done(false); return; }
+    var startP = clamp(el._circleP || 0, 0, 1);
+    if (startP >= 1){ finishCircle(); done(true); return; }
+    var lastP = startP, lastTipX = tip.x;
+    var guard = makeGuard(el, job, function(){ return lastTipX; });
     var r = el.getBoundingClientRect();
     var rx = r.width / 2 + 13, ry = r.height / 2 + 9;
-    flyTo(r.left + r.width / 2 + rx, r.top + r.height / 2, function(){
-      animate(760, function(t){
+    var a0 = ease(startP) * Math.PI * 2;
+    flyTo(r.left + r.width / 2 + Math.cos(a0) * rx,
+          r.top + r.height / 2 + Math.sin(a0) * ry, function(flyDone){
+      if (flyDone === "finish"){ finishCircle(); done(true); return; }
+      if (flyDone === "abort"){ el._circleP = lastP; done(false); return; }
+      animate(Math.max(140, 760 * (1 - startP)), function(t){
         var st3 = viewState(el);
-        if (st3 === "above"){ ell.style.strokeDashoffset = "0"; return false; }
-        if (st3 === "below"){ ell.style.strokeDashoffset = "100"; return "below"; }
+        if (st3 === "above"){ finishCircle(); return false; }
+        if (st3 === "below") return "below";
+        lastP = startP + t * (1 - startP);
         var rr = el.getBoundingClientRect();
-        var a = ease(t) * Math.PI * 2;
-        ell.style.strokeDashoffset = String(100 - ease(t) * 100);
-        place(rr.left + rr.width / 2 + Math.cos(a) * rx,
+        var a = ease(lastP) * Math.PI * 2;
+        ell.style.strokeDashoffset = String(100 - ease(lastP) * 100);
+        lastTipX = rr.left + rr.width / 2 + Math.cos(a) * rx;
+        place(lastTipX,
               rr.top + rr.height / 2 + Math.sin(a) * ry,
               38 + Math.sin(a) * 6, 0);
       }, function(completed){
-        if (completed === "below"){ done(false); return; }
-        if (!completed){ done(true); return; }
-        ell.style.strokeDashoffset = "0";
-        var rr = el.getBoundingClientRect();
-        park(rr.right + 28, rr.top + rr.height / 2);
+        if (completed === "abort" || completed === "below"){
+          el._circleP = lastP; done(false); return;
+        }
+        finishCircle();
+        if (completed === true){
+          var rr = el.getBoundingClientRect();
+          park(rr.right + 28, rr.top + rr.height / 2);
+        }
         done(true);
-      });
-    });
+      }, guard);
+    }, guard);
   }
 
-  function photoJob(el, done){
+  function photoJob(el, done, job){
+    var st0 = jobState(el);
+    if (st0 === "finish"){ el.classList.add("done"); done(true); return; }
+    if (st0 !== "ok"){ done(false); return; }
     var st = viewState(el);
     if (st === "above"){ el.classList.add("done"); done(true); return; }
     if (st === "below"){ done(false); return; }
+    var startP = clamp(el._photoP || 0, 0, 1);
+    var lastP = startP, lastTipX = tip.x;
+    var guard = makeGuard(el, job, function(){ return lastTipX; });
     var r = el.getBoundingClientRect();
-    flyTo(r.left + 6, r.top + 6, function(){
+    flyTo(r.left + r.width * ease(startP), r.top + 6, function(flyDone){
+      if (flyDone === "finish"){
+        el.classList.add("done"); done(true); return;
+      }
+      if (flyDone === "abort"){ el._photoP = lastP; done(false); return; }
       el.classList.add("done");
-      animate(600, function(t){
+      animate(Math.max(120, 600 * (1 - startP)), function(t){
         var st3 = viewState(el);
         if (st3 === "above") return false;
-        if (st3 === "below"){ el.classList.remove("done"); return "below"; }
+        if (st3 === "below") return "below";
+        lastP = startP + t * (1 - startP);
         var rr = el.getBoundingClientRect();
-        place(rr.left + rr.width * ease(t), rr.top + 6 - Math.sin(t * Math.PI) * 8, 38, 0);
+        lastTipX = rr.left + rr.width * ease(lastP);
+        place(lastTipX, rr.top + 6 - Math.sin(lastP * Math.PI) * 8, 38, 0);
       }, function(completed){
-        if (completed === "below"){ done(false); return; }
-        var rr = el.getBoundingClientRect();
-        park(rr.right + 14, rr.top + 20);
+        if (completed === "abort" || completed === "below"){
+          /* foto yang sudah muncul jangan dihilangkan lagi
+             cuma karena scroll dibalik cepat */
+          el._photoP = lastP; done(false); return;
+        }
+        el._photoP = 1;
+        el.classList.add("done");
+        if (completed === true){
+          var rr = el.getBoundingClientRect();
+          park(rr.right + 14, rr.top + 20);
+        }
         done(true);
-      });
-    });
+      }, guard);
+    }, guard);
   }
 
   var heartPath = document.querySelector("footer .heart path");
@@ -1185,30 +1324,50 @@
     heartPath.style.strokeDashoffset = String(heartLen);
     heartPath.style.opacity = "1";
   }
-  function heartJob(el, done){
+  function heartJob(el, done, job){
     if (!heartPath || !heartLen){ done(true); return; }
+    function finishHeart(){
+      el._heartP = 1; heartPath.style.strokeDashoffset = "0";
+    }
+    var st0 = jobState(el);
+    if (st0 === "finish"){ finishHeart(); done(true); return; }
+    if (st0 !== "ok"){ done(false); return; }
     var st = viewState(el);
-    if (st === "above"){ heartPath.style.strokeDashoffset = "0"; done(true); return; }
+    if (st === "above"){ finishHeart(); done(true); return; }
     if (st === "below"){ done(false); return; }
+    var startP = clamp(el._heartP || 0, 0, 1);
+    if (startP >= 1){ finishHeart(); done(true); return; }
+    var lastP = startP, lastTipX = tip.x;
+    var guard = makeGuard(el, job, function(){ return lastTipX; });
     var r = el.getBoundingClientRect();
-    var p0 = heartPath.getPointAtLength(0);
-    flyTo(r.left + p0.x / 30 * r.width, r.top + p0.y / 27 * r.height, function(){
-      animate(830, function(t){
+    var p0 = heartPath.getPointAtLength(ease(startP) * heartLen);
+    flyTo(r.left + p0.x / 30 * r.width, r.top + p0.y / 27 * r.height,
+      function(flyDone){
+      if (flyDone === "finish"){ finishHeart(); done(true); return; }
+      if (flyDone === "abort"){ el._heartP = lastP; done(false); return; }
+      animate(Math.max(140, 830 * (1 - startP)), function(t){
         var st3 = viewState(el);
-        if (st3 === "above"){ heartPath.style.strokeDashoffset = "0"; return false; }
-        if (st3 === "below"){ heartPath.style.strokeDashoffset = String(heartLen); return "below"; }
+        if (st3 === "above"){ finishHeart(); return false; }
+        if (st3 === "below") return "below";
+        lastP = startP + t * (1 - startP);
         var rr = el.getBoundingClientRect();
-        var pt = heartPath.getPointAtLength(ease(t) * heartLen);
-        heartPath.style.strokeDashoffset = String(heartLen * (1 - ease(t)));
-        place(rr.left + pt.x / 30 * rr.width, rr.top + pt.y / 27 * rr.height, 38, 0);
+        var pt = heartPath.getPointAtLength(ease(lastP) * heartLen);
+        heartPath.style.strokeDashoffset =
+          String(heartLen * (1 - ease(lastP)));
+        lastTipX = rr.left + pt.x / 30 * rr.width;
+        place(lastTipX, rr.top + pt.y / 27 * rr.height, 38, 0);
       }, function(completed){
-        if (completed === "below"){ done(false); return; }
-        heartPath.style.strokeDashoffset = "0";
-        var rr = el.getBoundingClientRect();
-        park(rr.right + 16, rr.top + rr.height / 2);
+        if (completed === "abort" || completed === "below"){
+          el._heartP = lastP; done(false); return;
+        }
+        finishHeart();
+        if (completed === true){
+          var rr = el.getBoundingClientRect();
+          park(rr.right + 16, rr.top + rr.height / 2);
+        }
         done(true);
-      });
-    });
+      }, guard);
+    }, guard);
   }
 
   /* ---------- antrean pena ---------- */
@@ -1232,13 +1391,86 @@
      ini (navJumpUntil) biar navigasi nggak kekunci antrean pena. */
   var gateFlip = -1, gateTarget = 0, gateSince = 0;
   var flipCatchUp = false, flipCatchUpRate = 1.35;
-  var navJumpUntil = 0, currentJob = null, flipLastY = 0;
+  var navJumpUntil = 0, navTargetY = null, navAnim = null;
+  /* satu jam buat semua tenggat scroll/lembaran: waktu frame
+     animasi terakhir. Dulu tenggat kunci scroll ditulis pakai
+     performance.now() di kejadian roda/sentuhan tapi dibaca
+     pakai waktu frame di idleLoop — dua jam yang di sebagian
+     browser/pratinjau jalannya nggak seiring, jadi kuncinya
+     bisa nggak lepas-lepas dan halaman berhenti di halaman
+     kedua, sisanya kayak hilang. */
+  var frameNow = 0;
+  var scrollLockLo = 0, scrollLockHi = 0, scrollLockUntil = 0;
+  var driveTarget = null;   /* tujuan scroll dari roda/sentuhan */
+  var currentJob = null, flipLastY = 0;
+  /* flipCoverX = titik paling kanan yang masih ditutupi lembaran
+     yang lagi berbalik (diatur updatePageFlip tiap frame);
+     flipTarget = tujuan bukaan menurut posisi scroll, buat tahu
+     lembarannya lagi membuka atau menutup. settleGatePage =
+     halaman yang baru saja dilompati scroll cepat ke bawah:
+     lembarannya tetap ditahan sampai tulisannya selesai, walau
+     gerakan scroll sesaatnya sempat berbalik arah. */
+  var flipCoverX = 0, flipTarget = 0, settleGatePage = -1;
+  var ensurePage = -1, ensureAt = 0;
+  /* halaman yang lagi jadi halaman buku menurut posisi scroll:
+     di dalam bukaan lembaran i, halaman i masih halaman yang
+     dibaca; sesudah bukaan itu selesai, halaman i+1 */
+  function pageAtScroll(y){
+    for (var i = 0; i <= 4; i++){
+      if (y < flipStarts[i]) return i;
+      if (y < flipStarts[i] + flipDists[i]) return i;
+    }
+    return 5;
+  }
+  function jobState(el, tipX){
+    if (loading) return "abort";
+    var page = el._page || 0;
+    if (gateFlip >= 0){
+      /* lembaran ditahan rata: cuma halaman yang lagi ditulis
+         yang boleh dikerjakan pena, halaman berikutnya masih
+         tertutup kertas */
+      if (page === gateFlip) return "ok";
+      return page < gateFlip ? "finish" : "abort";
+    }
+    if (activeFlip >= 0){
+      if (page < activeFlip) return "finish";
+      if (page === activeFlip)
+        return flipCur > 0.12 ? "finish" : "ok";
+      if (page === activeFlip + 1){
+        if (flipCur >= 0.93) return "ok";
+        var left = tipX == null
+          ? el.getBoundingClientRect().left : tipX;
+        /* ujung pena masih di bawah lembaran yang berbalik:
+           tunggu dia membuka lagi, jangan menulis menembus
+           kertas dan jangan hapus tinta separuh jalan. Tapi
+           kalau lembarannya lagi menutup balik (scroll dibalik
+           naik), tunda saja pekerjaannya biar antrean pena
+           bebas menulis halaman yang lagi dibuka lagi. */
+        if (left >= flipCoverX - 8) return "ok";
+        return (flipTarget < flipCur - 0.01 || flipVel < -0.05)
+          ? "abort" : "pause";
+      }
+      return "abort";
+    }
+    var cur = pageAtScroll(window.scrollY);
+    if (page < cur) return "finish";
+    if (page > cur) return "abort";
+    return "ok";
+  }
+  function makeGuard(el, job, getTipX){
+    return function(){
+      if (job && job._cancelMode) return job._cancelMode;
+      var st = jobState(el, getTipX ? getTipX() : null);
+      return st === "ok" ? null : st;
+    };
+  }
   function enqueue(el, kind, pri){
     if (window.__staticFallback) return;
     var key = el._id + ":" + kind;
     if (queued[key] || finished[key]) return;
     queued[key] = true;
-    queue.push({ el: el, kind: kind, key: key, pri: pri == null ? 100 : pri });
+    queue.push({ el: el, kind: kind, key: key,
+                 pri: pri == null ? 100 : pri, _cancelMode: null });
     runQueue();
   }
   function runQueue(){
@@ -1260,11 +1492,11 @@
     fn(job.el, function(completed){
       delete queued[job.key];
       if (completed) finished[job.key] = true;
-      else if (io) io.observe(job.el);   /* di bawah layar: tunggu scroll lagi */
+      else if (io) io.observe(job.el);   /* ditunda: tunggu lembaran/scroll lagi */
       if (currentJob === job) currentJob = null;
       busy = false;
       runQueue();
-    });
+    }, job);
   }
 
   /* ---------- siapkan semua target ---------- */
@@ -1334,6 +1566,13 @@
      langsung jadi dan antreannya dibuang, biar pena nggak menulis
      ulang di kertas yang sudah berbalik */
   function forceFinishPage(i){
+    /* pekerjaan yang LAGI jalan di halaman ini juga harus
+       berhenti: dulu dia tetap menulis sesudah tintanya
+       dijadikan, jadi teks yang sudah utuh sempat terpotong
+       lagi dan pena melompat balik pas scroll dibalik cepat */
+    if (currentJob && currentJob.el._page === i)
+      currentJob._cancelMode = "finish";
+    pendingSheet = pendingSheet.filter(function(p){ return p.page !== i; });
     queue = queue.filter(function(job){
       if (job.el._page !== i) return true;
       delete queued[job.key];
@@ -1341,9 +1580,11 @@
     });
     writeEls.forEach(function(el){
       if (el._page !== i) return;
+      el._revealPos = el._total;
       finishText(el);
       finished[el._id + ":write"] = true;
       if (el.hasAttribute("data-circle")){
+        el._circleP = 1;
         var ell = el.querySelector("ellipse");
         if (ell) ell.style.strokeDashoffset = "0";
         finished[el._id + ":circle"] = true;
@@ -1351,11 +1592,65 @@
     });
     drawEls.forEach(function(el){
       if (el._page !== i) return;
+      el._photoP = 1;
       el.classList.add("done");
-      if (el.getAttribute("data-draw") === "heart" && heartPath)
+      if (el.getAttribute("data-draw") === "heart" && heartPath){
+        el._heartP = 1;
         heartPath.style.strokeDashoffset = "0";
+      }
       finished[el._id + ":" + el.getAttribute("data-draw")] = true;
     });
+  }
+  /* pekerjaan tertahan (pendingSheet) yang halamannya ternyata
+     sudah jadi halaman yang dibaca — misalnya scroll lompat
+     jauh melewati beberapa lembaran sekaligus — harus dilepas.
+     Dulu mereka cuma dilepas pas lembarannya selesai berbalik;
+     kalau scroll sudah kebablasan melewati lembaran itu,
+     pelepasannya nggak pernah kejadian dan halaman tujuan
+     kosong melompong selamanya, pena parkir nganggur. */
+  function cleanupPending(now){
+    if (!pendingSheet.length) return;
+    var cur = pageAtScroll(window.scrollY);
+    var rest = [];
+    pendingSheet.forEach(function(p){
+      if (activeFlip >= 0 && p.page === activeFlip + 1){
+        rest.push(p);   /* halaman berikutnya: maybeReleasePending yang melepas */
+      } else if (p.page <= cur ||
+                 (activeFlip >= 0 && p.page <= activeFlip)){
+        /* jangan picu elemen yang sama tiap frame kalau
+           pekerjaannya langsung ditunda lagi (mis. masih di
+           bawah lipatan layar) */
+        if (now && now - (p.el._pendingTry || 0) < 450) rest.push(p);
+        else { p.el._pendingTry = now || 0; trigger(p.el); }
+      } else rest.push(p);
+    });
+    pendingSheet = rest;
+  }
+  /* halaman yang lagi dibaca tapi tintanya belum jalan dan
+     nggak ada pekerjaan pena yang antre/berjalan buat dia:
+     picu tulisannya. Ini jaring pengaman terakhir sesudah
+     scroll cepat/lompat jauh, biar nggak ada halaman kosong
+     yang ditinggal pena. Cuma kalau ada isi belum selesai yang
+     memang kelihatan di layar, biar isi di bawah lipatan
+     halaman tinggi nggak dipicu berulang-ulang. */
+  function ensureCurrentPage(now){
+    cleanupPending(now);
+    var cur = pageAtScroll(window.scrollY);
+    if (isPageWritten(cur) || pageJobQueued(cur)) return;
+    if (ensurePage === cur && now - ensureAt < 450) return;
+    var visible = writeEls.concat(drawEls).some(function(el){
+      if (el._page !== cur) return false;
+      var keys = el.hasAttribute("data-draw")
+        ? [el._id + ":" + el.getAttribute("data-draw")]
+        : [el._id + ":write"];
+      if (!keys.some(function(k){ return !finished[k]; })) return false;
+      var r = el.getBoundingClientRect();
+      return r.bottom > 50 && r.top < window.innerHeight - 16;
+    });
+    if (!visible) return;
+    ensurePage = cur;
+    ensureAt = now;
+    ensurePageWriting(cur);
   }
 
   if ("IntersectionObserver" in window){
@@ -1376,7 +1671,10 @@
              lembarannya bisa lagi ditahan nunggu tulisan halaman
              sebelumnya selesai, dan pena nggak boleh menulis
              halaman berikutnya menembus kertas yang masih tertutup */
-          if (prog < 0.93){
+          /* scroll lompat jauh: halaman ini masih jauh di depan
+             halaman yang lagi dibaca — tahan dulu, jangan picu
+             pekerjaan yang langsung ditunda berulang-ulang */
+          if (prog < 0.93 || page > pageAtScroll(window.scrollY) + 1){
             if (!pendingSheet.some(function(p2){ return p2.el === en.target; }))
               pendingSheet.push({ el: en.target, page: page });
             return;
@@ -1483,7 +1781,7 @@
      adalah layar terakhir halaman yang lagi dibaca — dan selesai
      tepat pas halaman berikutnya sepenuh layar, yang selama
      bukaan dikunci diam di posisi finalnya itu (lihat
-     updatePin). Welcome (loading masuk)
+     ensureBookPins). Welcome (loading masuk)
      nggak ikut dibalik: dia tetap animasi pena + pesawat kertas. */
   var pageEls = [null,
     document.getElementById("tentang"),
@@ -1510,26 +1808,69 @@
   var flipVel = 0, flipLastT = 0, flipApplied = -1, renderedPage = -1;
   var flipZone = null, curlBuilt = false, curlPage = -1, curlOn = false;
   var curlStrips = [], curlSync = [], curlExtras = null;
-  var hiddenState = [false, false, false, false, false];
-  var pinnedPage = -1, pinSpacer = null;
-  var pinnedOutgoing = -1, outSpacer = null;
+  var pageHeights = [0, 0, 0, 0, 0, 0];
+  /* skala pas-layar tiap halaman (1 = apa adanya); di bawah 1
+     berarti isinya diskalakan turun biar pas satu layar */
+  var pageFit = [1, 1, 1, 1, 1, 1];
+  /* tempelan tiap halaman buku: null (di alur dokumen) atau
+     {mode, spacer} — lihat ensureBookPins di bawah */
+  var pinState = [null, null, null, null, null, null];
+  var hiddenState = [false, false, false, false, false, false];
+  var ruleHiddenState = [false, false, false, false, false];
 
   function measurePages(){
-    /* halaman berikutnya yang lagi dikunci diam (updatePin)
-       transform-nya dilepas dulu biar posisinya keukur apa adanya */
-    var hadPin = pinnedPage;
-    if (hadPin >= 0) clearPin();
-    var hadOut = pinnedOutgoing;
-    if (hadOut >= 0) clearOutgoingPin();
+    /* halaman yang lagi ditempel diam dilepas dulu biar
+       posisinya keukur apa adanya, lalu ditempel lagi sesuai
+       keadaan buku saat ini — semua dalam satu frame, jadi
+       nggak ada kedipan di antaranya */
+    var hadPins = pinState.some(function(st){ return !!st; });
+    if (hadPins) clearAllPins();
     /* tinggi layar yang dipakai ngunci bukaan: jangan lebih tinggi
        dari lembaran hero (100svh), biar di HP bilah alamat yang
        sembunyi/muncul nggak menggeser titik baliknya di tengah
        putaran */
     vh0 = Math.min(window.innerHeight, heroEl.offsetHeight || window.innerHeight);
+    /* tiap halaman buku dipaksa pas tepat satu layar: isinya
+       dibungkus .page-fit, diukur apa adanya, lalu diskalakan
+       turun secukupnya kalau lebih tinggi dari layar. Dulu
+       halaman yang isinya kepanjangan (prosesku di HP
+       sempit/pendek, atau layar monitor pendek/zoom besar)
+       menyisakan segmen scroll biasa di tengahnya — isinya
+       ikut bergeser ke bawah selagi dibaca, bukunya terasa
+       nggak diam. Sekarang tinggi tiap halaman persis vh0,
+       jadi seluruh jarak scroll habis buat membalik lembaran. */
+    for (var fp = 1; fp <= 5; fp++){
+      var fel = pageEls[fp];
+      if (!fel) continue;
+      var fit = fel.querySelector(":scope > .page-fit");
+      if (!fit){
+        fit = document.createElement("div");
+        fit.className = "page-fit";
+        while (fel.firstChild) fit.appendChild(fel.firstChild);
+        fel.appendChild(fit);
+      }
+      fit.style.transform = "";
+      fel.style.height = "";
+      fel.style.minHeight = "";
+      var naturalH = fel.offsetHeight;
+      var contentH = fit.offsetHeight;
+      var padH = Math.max(0, naturalH - contentH);
+      var scale = contentH > 0
+        ? Math.min(1, (vh0 - padH) / contentH) : 1;
+      if (!(scale > 0)) scale = 1;
+      pageFit[fp] = scale;
+      if (scale < 1)
+        fit.style.transform = "scale(" + scale.toFixed(4) + ")";
+      fel.style.height = vh0 + "px";
+      fel.style.minHeight = "0";
+    }
     pageTops[0] = 0;
-    for (var i = 1; i <= 5; i++)
+    pageHeights[0] = sheetWrapEl.offsetHeight;
+    for (var i = 1; i <= 5; i++){
       pageTops[i] = pageEls[i]
         ? pageEls[i].getBoundingClientRect().top + window.scrollY : 0;
+      pageHeights[i] = pageEls[i] ? pageEls[i].offsetHeight : 0;
+    }
     for (var j = 0; j <= 4; j++){
       flipStarts[j] = j === 0 ? 0 : Math.max(0, pageTops[j + 1] - vh0);
       /* bukaan selesai tepat pas halaman berikutnya sepenuh
@@ -1547,148 +1888,201 @@
       }
       flipDists[j] = Math.max(1, dist);
     }
-    if (hadPin >= 0) updatePin();
-    if (hadOut >= 0) updateOutgoingPin();
+    if (hadPins) ensureBookPins();
   }
 
-  /* ---------- halaman berikutnya dikunci diam ----------
+  /* ---------- semua halaman buku ditempel diam dari awal ----------
      Ini yang bikin bukaan terasa membalik buku, bukan scroll:
-     selagi lembaran berbalik, halaman berikutnya ditempel di
-     posisi finalnya, jadi dia terungkap diam di bawah kertas —
-     judulnya nggak naik dari dasar layar.
-     Tempelnya pakai position:fixed, BUKAN translateY melawan
-     scroll yang ditulis ulang tiap frame: scroll asli browser
-     jalan di compositor, tulisan JS selalu telat satu frame,
-     dan selisihnya bikin halaman berikutnya bergetar naik-turun
-     selagi scroll (itu bug "webnya bergetar"). Elemen fixed diam
-     mutlak tanpa disentuh JS sama sekali selama bukaan.
-     Spacer setinggi halaman itu ditinggal di alur dokumen biar
-     tinggi halaman dan posisi halaman-halaman sesudahnya nggak
-     berubah selama dia ditempel. Titik kertasnya lapisan fixed
-     sendiri (#paperDots), jadi latarnya juga diam tanpa
-     kompensasi apa pun. Di akhir bukaan tempelannya dilepas
-     tepat pas posisi alaminya sama persis dengan posisi
-     tempelnya, jadi nggak ada lompatan. */
-  function clearPin(){
-    if (pinnedPage >= 0 && pageEls[pinnedPage]){
-      var el = pageEls[pinnedPage];
+     halaman berikutnya terungkap diam di posisi finalnya di
+     bawah kertas yang dibalik — judulnya nggak naik dari dasar
+     layar.
+     Dulu tempelannya baru dipasang pas lembaran mulai berbalik,
+     di frame animasi JS. Masalahnya scroll asli browser jalan
+     di compositor dan bisa tampil duluan sebelum frame JS itu:
+     selagi scroll cepat naik-turun melewati batas halaman,
+     halaman berikutnya masih di posisi alaminya yang ikut
+     bergeser melawan scroll — foto di halaman "tentang aku"
+     sempat kelihatan nongol di bawah, lalu normal lagi begitu
+     tempelannya terpasang. Kedipannya cuma seframe-dua frame,
+     makanya nggak sempat ke-screenshot.
+     Sekarang halamannya ditempel SEBELUM batasnya dilewati:
+       "read"   halaman yang lagi dibaca, diam sepenuh layar;
+       "gate"   halaman yang lembarannya ditahan nunggu pena
+                selesai menulis, diam di irisan layar terakhir;
+       "next"   halaman berikutnya selagi lembaran berbalik,
+                diam di bawah kertasnya;
+       "future" halaman sesudahnya, sudah ditempel di posisi
+                final tapi transparan — scroll secepat apa pun
+                nggak bisa menyeretnya masuk layar dari bawah.
+     Halaman yang sudah dibalik / lagi dibalik aslinya
+     disembunyikan (yang tampil salinan kertasnya). Dengan
+     begitu di celah antara scroll compositor dan frame JS
+     yang kelihatan cuma halaman yang lagi dibaca, diam mutlak.
+     Tempelnya position:fixed, BUKAN translateY melawan scroll
+     yang ditulis ulang tiap frame (itu bug "webnya bergetar"
+     dulu). Spacer setinggi halamannya ditinggal di alur
+     dokumen biar tinggi dokumen dan posisi halaman sesudahnya
+     nggak berubah selama dia ditempel.
+     Pengecualian: halaman yang isinya lebih tinggi dari layar
+     (layar ekstrem pendek / zoom besar) pas lagi dibaca tetap
+     di alur dokumen biar sisa isinya bisa di-scroll sampai
+     bawah seperti biasa; halaman sesudahnya tetap ditempel
+     transparan, jadi isinya nggak tembus kelihatan. */
+  function pageEl(p){ return p === 0 ? sheetWrapEl : pageEls[p]; }
+  function pageFits(p){
+    return p === 0 || pageHeights[p] <= vh0 + 2;
+  }
+  function setFutureTab(el, future){
+    /* halaman transparan jangan sampai ke-tab keyboard:
+       fokusnya nggak kelihatan. Isinya tetap ada di pohon
+       aksesibilitas buat pembaca layar. */
+    el.querySelectorAll("a[href],button").forEach(function(f){
+      if (future){
+        if (f._pinTab === undefined)
+          f._pinTab = f.getAttribute("tabindex");
+        f.setAttribute("tabindex", "-1");
+      } else if (f._pinTab !== undefined){
+        if (f._pinTab === null) f.removeAttribute("tabindex");
+        else f.setAttribute("tabindex", f._pinTab);
+        delete f._pinTab;
+      }
+    });
+  }
+  function applyPinMode(p, mode){
+    var cur = pinState[p];
+    if ((cur ? cur.mode : null) === mode) return;
+    var el = pageEl(p);
+    if (!el) return;
+    if (!mode){
+      setFutureTab(el, false);
       el.style.position = "";
       el.style.left = ""; el.style.right = ""; el.style.top = "";
       el.style.zIndex = ""; el.style.width = "";
       el.style.transform = "";
+      el.style.opacity = "";
       el.style.pointerEvents = "";
       el.style.backgroundColor = "";
       el.style.backgroundImage = "";
       el.style.backgroundSize = "";
       el.style.backgroundPosition = "";
+      if (cur && cur.spacer) cur.spacer.remove();
+      pinState[p] = null;
+      return;
     }
-    if (pinSpacer){ pinSpacer.remove(); pinSpacer = null; }
-    pinnedPage = -1;
-  }
-  function updatePin(){
-    if (activeFlip < 0){ clearPin(); return; }
-    var p = activeFlip + 1;
-    if (pinnedPage === p) return;   /* sudah ditempel: jangan sentuh lagi */
-    clearPin();
-    var el = pageEls[p];
-    if (!el) return;
-    var r = el.getBoundingClientRect();
-    pinSpacer = document.createElement("div");
-    pinSpacer.className = "pin-spacer";
-    pinSpacer.setAttribute("aria-hidden", "true");
-    pinSpacer.style.height = el.offsetHeight + "px";
-    el.parentNode.insertBefore(pinSpacer, el);
-    el.style.position = "fixed";
-    el.style.top = "0";
-    el.style.left = "0";
-    el.style.right = "0";
-    el.style.width = "auto";
-    /* di bawah bayangan lembaran (z 13-14) dan lembarannya (16),
-       di atas titik kertas dan jejak scroll */
-    el.style.zIndex = "12";
-    el.style.transform = "";
-    /* kertasnya pekat: selagi lembaran sebelumnya ditahan nunggu
-       tulisan selesai, scroll bisa kebablasan melewati ujung
-       bukaan dan halaman sesudahnya jangan sampai tembus
-       kelihatan di sela-sela halaman ini */
-    el.style.backgroundColor = "var(--paper)";
-    el.style.backgroundImage =
-      "radial-gradient(var(--dot) 1px, transparent 1.15px)";
-    el.style.backgroundSize = "28px 28px";
-    el.style.backgroundPosition =
-      (-(((r.left % 28) + 28) % 28)) + "px 0";
-    /* selagi masih tertutup lembaran, jangan bisa diklik */
-    el.style.pointerEvents = "none";
-    pinnedPage = p;
-  }
-
-  /* ---------- halaman yang lagi ditulis dikunci diam ----------
-     Selagi lembarannya ditahan nunggu pena selesai menulis
-     halaman ini, halamannya ditempel diam (fixed) di irisan
-     layar terakhirnya — posisi scroll boleh jalan terus sampai
-     ujung bukaan, tapi yang kelihatan tetap halaman ini rata
-     tertutup dan pena menulis di atasnya, nggak meluncur naik
-     kayak scroll biasa dan nggak bergetar karena nggak ada
-     kompensasi per-frame. Halaman berikutnya sudah ditempel di
-     bawahnya (updatePin), jadi begitu tulisan beres dan
-     lembarannya mulai berbalik, halaman baru terungkap di
-     tempat yang sama. Latar kertasnya dibuat pekat biar tulisan
-     halaman berikutnya nggak tembus kelihatan selagi tertutup. */
-  function outgoingEl(i){ return i === 0 ? sheetWrapEl : pageEls[i]; }
-  function clearOutgoingPin(){
-    if (pinnedOutgoing >= 0){
-      var el = outgoingEl(pinnedOutgoing);
-      if (el){
-        el.style.position = "";
-        el.style.left = ""; el.style.right = ""; el.style.top = "";
-        el.style.zIndex = ""; el.style.width = "";
-        el.style.backgroundColor = "";
-        el.style.backgroundImage = "";
-        el.style.backgroundSize = "";
-        el.style.backgroundPosition = "";
+    if (!cur){
+      var r = el.getBoundingClientRect();
+      var spacer = document.createElement("div");
+      spacer.className = "pin-spacer";
+      spacer.setAttribute("aria-hidden", "true");
+      spacer.style.height = (pageHeights[p] || el.offsetHeight) + "px";
+      el.parentNode.insertBefore(spacer, el);
+      el.style.position = "fixed";
+      el.style.left = "0";
+      el.style.right = "0";
+      el.style.width = "auto";
+      el.style.transform = "";
+      if (p > 0){
+        /* kertasnya pekat dengan fase titik yang sama persis
+           dengan lapisan titik fixed, jadi sambungannya nggak
+           kelihatan dan halaman di bawahnya nggak tembus */
+        el.style.backgroundColor = "var(--paper)";
+        el.style.backgroundImage =
+          "radial-gradient(var(--dot) 1px, transparent 1.15px)";
+        el.style.backgroundSize = "28px 28px";
+        el.style.backgroundPosition =
+          (-(((r.left % 28) + 28) % 28)) + "px 0";
       }
-    }
-    if (outSpacer){ outSpacer.remove(); outSpacer = null; }
-    pinnedOutgoing = -1;
+      pinState[p] = { mode: mode, spacer: spacer };
+    } else cur.mode = mode;
+    /* "gate" diam di irisan layar terakhir halaman ini — sama
+       persis dengan yang digambar lembarannya pas mulai
+       berbalik (snapshotTop); mode lain di posisi finalnya */
+    el.style.top = mode === "gate"
+      ? ((p === 0 ? 0 : pageTops[p]) - flipStarts[p]) + "px" : "0";
+    /* halaman yang dibaca/ditahan di atas halaman berikutnya
+       (z 12), semuanya di bawah bayangan + lembaran (13-16)
+       dan pena (90) */
+    el.style.zIndex = (mode === "read" || mode === "gate") ? "13" : "12";
+    el.style.opacity = mode === "future" ? "0" : "";
+    /* selagi tertutup lembaran / belum gilirannya, jangan
+       bisa diklik */
+    el.style.pointerEvents =
+      (mode === "next" || mode === "future") ? "none" : "";
+    setFutureTab(el, mode === "future");
   }
-  function updateOutgoingPin(){
-    if (gateFlip < 0){ clearOutgoingPin(); return; }
-    if (pinnedOutgoing === gateFlip) return;
-    clearOutgoingPin();
-    var i = gateFlip, el = outgoingEl(i);
-    if (!el) return;
-    var r = el.getBoundingClientRect();
-    outSpacer = document.createElement("div");
-    outSpacer.className = "pin-spacer";
-    outSpacer.setAttribute("aria-hidden", "true");
-    outSpacer.style.height = el.offsetHeight + "px";
-    el.parentNode.insertBefore(outSpacer, el);
-    el.style.position = "fixed";
-    /* irisan layar terakhir halaman ini: sama persis dengan yang
-       digambar lembarannya pas mulai berbalik (snapshotTop) */
-    el.style.top = ((i === 0 ? 0 : pageTops[i]) - flipStarts[i]) + "px";
-    el.style.left = "0";
-    el.style.right = "0";
-    el.style.width = "auto";
-    /* di atas halaman berikutnya (z 12), di bawah lembaran yang
-       berbalik (16) dan pena (90) */
-    el.style.zIndex = "13";
-    if (i > 0){
-      el.style.backgroundColor = "var(--paper)";
-      el.style.backgroundImage =
-        "radial-gradient(var(--dot) 1px, transparent 1.15px)";
-      el.style.backgroundSize = "28px 28px";
-      /* fase titiknya disamakan dengan lapisan titik fixed */
-      el.style.backgroundPosition =
-        (-(((r.left % 28) + 28) % 28)) + "px 0";
+  function clearAllPins(){
+    for (var p = 0; p <= 5; p++) applyPinMode(p, null);
+  }
+  /* halaman yang lagi dibalik (dan yang sudah dibalik)
+     disembunyikan sampai scroll naik lagi melewati titik
+     baliknya — kalau nggak, sisa bawah halaman lama nongol di
+     atas halaman baru begitu lembarannya selesai rebah */
+  function setPageHidden(p, hidden){
+    if (hiddenState[p] === hidden) return;
+    hiddenState[p] = hidden;
+    var els = p === 0 ? [headerEl, heroEl] : [pageEls[p]];
+    els.forEach(function(el){
+      if (!el) return;
+      el.style.visibility = hidden ? "hidden" : "";
+      if (p === 0)
+        el.style.pointerEvents = hidden ? "none" : "";
+      el.style.transform = "";
+    });
+  }
+  function setRuleHidden(i, hidden){
+    if (ruleHiddenState[i] === hidden || !ruleByFlip[i]) return;
+    ruleHiddenState[i] = hidden;
+    ruleByFlip[i].style.visibility = hidden ? "hidden" : "";
+    ruleByFlip[i].style.pointerEvents = hidden ? "none" : "";
+  }
+  /* samakan tempelan + keterlihatan semua halaman dengan
+     keadaan buku saat ini. Cuma menyentuh DOM pas ada yang
+     berubah, jadi aman dipanggil tiap frame. */
+  function ensureBookPins(){
+    if (loading) return;
+    var modes = [null, null, null, null, null, null];
+    var hidden = [false, false, false, false, false, false];
+    var cur, p;
+    if (activeFlip >= 0){
+      cur = activeFlip;
+      for (p = 0; p < cur; p++) hidden[p] = true;
+      if (gateFlip === cur) modes[cur] = "gate";
+      else hidden[cur] = true;
+      modes[cur + 1] = gateFlip === cur ? "future" : "next";
+      for (p = cur + 2; p <= 5; p++) modes[p] = "future";
+    } else {
+      cur = pageAtScroll(window.scrollY);
+      for (p = 0; p < cur; p++) hidden[p] = true;
+      if (pageFits(cur)) modes[cur] = "read";
+      for (p = cur + 1; p <= 5; p++) modes[p] = "future";
     }
-    pinnedOutgoing = i;
+    for (p = 0; p <= 5; p++){
+      applyPinMode(p, modes[p]);
+      setPageHidden(p, hidden[p]);
+      if (p > 0 && pageEls[p])
+        pageEls[p].style.pointerEvents =
+          (hidden[p] || modes[p] === "next" || modes[p] === "future")
+            ? "none" : "";
+    }
+    /* garis pemisah cuma tampil pas halaman tinggi lagi
+       di-scroll di alur dokumen; di keadaan lain dia garis
+       1px yang ikut bergeser melawan buku yang diam */
+    for (var i = 0; i <= 4; i++)
+      setRuleHidden(i,
+        !(activeFlip < 0 && i === cur && !pageFits(cur)));
   }
   measurePages();
   var flipW = window.innerWidth;
+  var flipH = heroEl.offsetHeight;
   window.addEventListener("resize", function(){
-    if (window.innerWidth === flipW) return;
+    /* perubahan lebar ATAU tinggi lembaran hero (jendela
+       dipendekkan, zoom) mengukur ulang pas-layarnya; bilah
+       alamat HP yang sembunyi/muncul nggak mengubah 100svh,
+       jadi nggak ikut menggeser titik balik di tengah jalan */
+    if (window.innerWidth === flipW &&
+        heroEl.offsetHeight === flipH) return;
     flipW = window.innerWidth;
+    flipH = heroEl.offsetHeight;
     measurePages();
     flipApplied = -1;
     renderedPage = -1;
@@ -1704,33 +2098,6 @@
   function snapshotTop(i){ return i === 0 ? 0 : flipStarts[i]; }
   function snapshotH(i){ return i === 0 ? heroEl.offsetHeight : vh0; }
 
-  /* halaman yang lagi dibalik (dan garis pemisah di bawahnya)
-     disembunyikan selama lembarannya berbalik dan sesudahnya,
-     sampai scroll naik lagi melewati titik baliknya — kalau nggak,
-     sisa bawah halaman lama nongol di atas halaman baru begitu
-     lembarannya selesai rebah */
-  function setOutgoingHidden(i, hidden){
-    if (hiddenState[i] === hidden) return;
-    hiddenState[i] = hidden;
-    var els = i === 0 ? [headerEl, heroEl]
-                      : [pageEls[i], ruleByFlip[i]];
-    els.forEach(function(el){
-      if (!el) return;
-      el.style.visibility = hidden ? "hidden" : "";
-      el.style.pointerEvents = hidden ? "none" : "";
-      el.style.transform = "";
-    });
-  }
-  function applyOutgoingVisibility(){
-    var y = window.scrollY;
-    for (var i = 0; i <= 4; i++)
-      /* halaman yang lembarannya lagi ditahan nunggu tulisan
-         selesai tetap tampil rata tertutup, walau posisi
-         scroll-nya sudah masuk bukaan lembaran */
-      setOutgoingHidden(i, i !== gateFlip && i !== pinnedPage &&
-        (y > flipStarts[i] + 0.5 ||
-         (activeFlip === i && flipCur > 0.0005)));
-  }
   function resetPageFlip(){
     activeFlip = -1;
     gateFlip = -1;
@@ -1738,16 +2105,17 @@
     flipCatchUp = false;
     flipCur = 0;
     flipVel = 0;
+    flipCoverX = 0;
+    flipTarget = 0;
+    settleGatePage = -1;
+    ensurePage = -1;
     flipApplied = -1;
     renderedPage = -1;
     pendingSheet = [];
-    clearOutgoingPin();
-    clearPin();
+    clearAllPins();
     setSheetVisible(false);
-    for (var i = 0; i <= 4; i++){
-      hiddenState[i] = !hiddenState[i];  /* paksa ditulis ulang */
-      setOutgoingHidden(i, false);
-    }
+    for (var i = 0; i <= 5; i++) setPageHidden(i, false);
+    for (var j = 0; j <= 4; j++) setRuleHidden(j, false);
     if (pageShadowEl) pageShadowEl.style.opacity = "0";
     if (pageShadeEl) pageShadeEl.style.opacity = "0";
     flipZone = false;
@@ -2058,7 +2426,11 @@
     if (!pendingSheet.some(function(p){ return p.page === page; })) return;
     var titleEl = titleByPage[page];
     var titleLeft = titleEl ? titleEl.getBoundingClientRect().left : 0;
-    if (coverX < titleLeft - 20 || flipCur >= 0.93)
+    /* lepas lebih awal cuma selagi lembarannya memang lagi
+       membuka; kalau scroll berhenti di tengah bukaan atau
+       berbalik menutup, pena jangan dilepas menulis ke daerah
+       yang masih tertutup kertas */
+    if ((coverX < titleLeft - 20 && flipVel > 0.02) || flipCur >= 0.93)
       releasePendingFor(page);
   }
   function setSheetVisible(on, i){
@@ -2070,14 +2442,14 @@
       curlOn = want === "curl";
     }
     if (want === "gl" && texPage !== i)
-      drawSheetTexture(performance.now(), true);
+      drawSheetTexture(frameNow, true);
   }
 
   /* tinta di tekstur harus sama persis dengan aslinya: selagi
      lembaran berbalik pena bisa lagi menulis teks di halaman itu.
      Yang digambar ulang cuma kalau berubah. */
   function sheetSignature(i){
-    var parts = ["p" + i];
+    var parts = ["p" + i, "fit" + (pageFit[i] || 1).toFixed(3)];
     snapshotElsByPage[i].forEach(function(el){
       parts.push(el.className, el.textContent);
       (el._spans || []).forEach(function(sp){
@@ -2107,6 +2479,11 @@
     texPage = i;
     var W = document.documentElement.clientWidth;
     var H = snapshotH(i);
+    /* isi halaman yang diskalakan pas-layar: rect-nya sudah
+       ikut menyusut, ukuran font/garis hasil hitungan browser
+       belum — kalikan sendiri biar tekstur lembarannya sama
+       persis dengan halaman aslinya */
+    var fs = pageFit[i] || 1;
     var topDoc = snapshotTop(i);
     var originY = topDoc - window.scrollY;
     var ts = Math.min(window.devicePixelRatio || 1, 1.75);
@@ -2136,8 +2513,8 @@
       if (!el) return;
       var cs = window.getComputedStyle(el);
       var r = el.getBoundingClientRect();
-      var topW = parseFloat(cs.borderTopWidth) || 0;
-      var botW = parseFloat(cs.borderBottomWidth) || 0;
+      var topW = (parseFloat(cs.borderTopWidth) || 0) * fs;
+      var botW = (parseFloat(cs.borderBottomWidth) || 0) * fs;
       if (topW > 0){
         ctx.fillStyle = cs.borderTopColor;
         ctx.fillRect(r.left, r.top - originY, r.width, topW);
@@ -2169,7 +2546,7 @@
         var fr = fig.getBoundingClientRect();
         var fcx = fr.left + fr.width / 2;
         var fcy = fr.top - originY + fr.height / 2;
-        var fw = fig.offsetWidth, fh = fig.offsetHeight;
+        var fw = fig.offsetWidth * fs, fh = fig.offsetHeight * fs;
         var fop = parseFloat(window.getComputedStyle(fig).opacity);
         if (fop > 0.01){
           ctx.save();
@@ -2177,8 +2554,8 @@
           ctx.translate(fcx, fcy);
           ctx.rotate(-2.5 * Math.PI / 180);
           ctx.shadowColor = "rgba(43,43,38,.14)";
-          ctx.shadowBlur = 28;
-          ctx.shadowOffsetY = 10;
+          ctx.shadowBlur = 28 * fs;
+          ctx.shadowOffsetY = 10 * fs;
           ctx.fillStyle = "#ffffff";
           ctx.fillRect(-fw / 2, -fh / 2, fw, fh);
           ctx.shadowColor = "transparent";
@@ -2186,12 +2563,12 @@
           ctx.shadowOffsetY = 0;
           var img = fig.querySelector("img");
           if (img && img.complete && img.naturalWidth)
-            ctx.drawImage(img, -fw / 2 + 8, -fh / 2 + 8,
-                          img.offsetWidth, img.offsetHeight);
+            ctx.drawImage(img, -fw / 2 + 8 * fs, -fh / 2 + 8 * fs,
+                          img.offsetWidth * fs, img.offsetHeight * fs);
           var cap = fig.querySelector("figcaption");
           var capSpan = cap && cap.querySelector(".w");
           if (capSpan){
-            ctx.font = "36px Sacramento, cursive";
+            ctx.font = (36 * fs) + "px Sacramento, cursive";
             ctx.fillStyle = window.getComputedStyle(cap).color;
             ctx.textAlign = "center";
             var capText = capSpan.textContent;
@@ -2202,10 +2579,10 @@
             if (p > 0){
               ctx.save();
               ctx.beginPath();
-              ctx.rect(-tw / 2 - tw * 0.04, fh / 2 - 46,
-                       tw * (p * 1.08), 46);
+              ctx.rect(-tw / 2 - tw * 0.04, fh / 2 - 46 * fs,
+                       tw * (p * 1.08), 46 * fs);
               ctx.clip();
-              ctx.fillText(capText, 0, fh / 2 - 12);
+              ctx.fillText(capText, 0, fh / 2 - 12 * fs);
               ctx.restore();
             }
             ctx.textAlign = "left";
@@ -2226,7 +2603,7 @@
         var sr = svg.getBoundingClientRect();
         ctx.save();
         ctx.strokeStyle = "#1e3a8a";
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2 * fs;
         ctx.lineCap = "round";
         ctx.beginPath();
         ctx.ellipse(sr.left + sr.width / 2,
@@ -2260,36 +2637,38 @@
       (el._spans || []).forEach(function(span){
         var scs = window.getComputedStyle(span);
         var r = span.getBoundingClientRect();
-        var sw = span.offsetWidth || r.width;
-        var sh = span.offsetHeight || r.height;
+        var sw = (span.offsetWidth || r.width) * fs;
+        var sh = (span.offsetHeight || r.height) * fs;
+        var fontPx = (parseFloat(scs.fontSize) || 16) * fs;
         var sx = r.left + r.width / 2 - sw / 2;
         var sy = r.top + r.height / 2 - originY - sh / 2;
         var fam = scs.fontFamily.split(",")[0].trim();
         var generic = /Sacramento|Rouge|Dancing/.test(fam) ? "cursive"
           : /Jakarta/.test(fam) ? "sans-serif" : "serif";
         ctx.font = scs.fontStyle + " " + scs.fontWeight + " " +
-                   scs.fontSize + " " + fam + ", " + generic;
+                   fontPx + "px " + fam + ", " + generic;
         /* canvas diam-diam menolak format font yang nggak dia
            suka (tombol-tombol kena ini) dan tetap pakai font
            sebelumnya — kalau ukurannya nggak nempel, ulangi
            dengan format paling sederhana */
-        if (ctx.font.indexOf(scs.fontSize) === -1)
-          ctx.font = scs.fontSize + " \"" +
+        if (ctx.font.indexOf(String(Math.round(fontPx))) === -1)
+          ctx.font = fontPx + "px \"" +
             fam.replace(/["']/g, "") + "\", " + generic;
         /* tombol: font hasil hitungan browser nggak nempel di
            canvas (jatuh ke serif kecil), jadi tulis langsung
            sesuai CSS-nya — ukurannya memang tetap di semua layar */
         if (el.id === "replay") ctx.font = "40px Sacramento, cursive";
         if (el.id === "replayLoader") ctx.font = "31px Sacramento, cursive";
-        if (el.id === "copyEmail") ctx.font = "40px Sacramento, cursive";
+        if (el.id === "copyEmail")
+          ctx.font = (40 * fs) + "px Sacramento, cursive";
         ctx.fillStyle = scs.color;
         try {
           ctx.letterSpacing = scs.letterSpacing === "normal"
-            ? "0px" : scs.letterSpacing;
+            ? "0px" : (parseFloat(scs.letterSpacing) * fs) + "px";
         } catch (err) {}
         var met = ctx.measureText(span.textContent);
-        var asc = met.fontBoundingBoxAscent || parseFloat(scs.fontSize) * 0.8;
-        var desc = met.fontBoundingBoxDescent || parseFloat(scs.fontSize) * 0.2;
+        var asc = met.fontBoundingBoxAscent || fontPx * 0.8;
+        var desc = met.fontBoundingBoxDescent || fontPx * 0.2;
         var baseY = sy + (sh - (asc + desc)) / 2 + asc;
         var clip = /inset\(([-\d.]+)%\s+([-\d.]+)%\s+([-\d.]+)%\s+([-\d.]+)%\)/
           .exec(span.style.clipPath || "");
@@ -2352,7 +2731,7 @@
       if (activeFlip < 0) measurePages();
       sheetTexSig = null;
       texPage = -1;
-      if (sheetMode === "gl") drawSheetTexture(performance.now(), true);
+      if (sheetMode === "gl") drawSheetTexture(frameNow, true);
     });
   /* lembaran WebGL disiapkan duluan pas lagi santai, biar scroll
      pertama ke halaman berikutnya nggak tersendat */
@@ -2528,7 +2907,7 @@
       });
       glReady = true;
       sheetTexSig = null;
-      drawSheetTexture(performance.now(), true);
+      drawSheetTexture(frameNow, true);
     } catch (err) {
       glReady = false;
       gl = null;
@@ -2588,20 +2967,266 @@
     gl.drawElements(gl.TRIANGLES, glIndexCount, gl.UNSIGNED_SHORT, 0);
   }
 
+  /* penjaga scroll per lembaran: scroll cuma boleh bergerak di
+     dalam bukaan yang lagi jalan (atau masuk satu bukaan dari
+     halaman yang lagi dibaca). Dulu momentum scroll — apalagi
+     scroll naik dari halaman terakhir — bisa kebablasan
+     melewati beberapa bukaan sebelum lembaran sebelumnya
+     sempat menutup, lalu keadaannya dipindah paksa ke zona
+     scroll yang sebenarnya: halaman terasa melompat langsung
+     ke karya/proses/foto. Sekarang lembaran yang lagi berbalik
+     harus selesai dulu (rebah penuh / tertutup rata) sebelum
+     scroll boleh lanjut ke bukaan berikutnya, jadi halaman
+     selalu berbalik satu-satu berurutan kayak buku asli.
+     Lompatan atas kemauan sendiri (klik menu, tombol tulis
+     lagi) dikecualikan lewat navTargetY; lompatan jauh lain
+     (cari teks di halaman, tombol End/Home) tetap boleh —
+     penjaganya menjaga dari posisi barunya, bukan menarik
+     balik ke posisi lama. */
+  function instantScroll(y){
+    /* scroll-behavior:smooth di CSS jangan ikut menghaluskan
+       penjaga scroll — clamp-nya harus seketika, kalau nggak
+       dia melawan momentum dan halamannya bergetar */
+    try { window.scrollTo({ top: y, behavior: "instant" }); }
+    catch (e) { window.scrollTo(0, y); }
+  }
+  function scrollBounds(y, now){
+    var lo, hi;
+    if (activeFlip >= 0){
+      lo = flipStarts[activeFlip];
+      hi = lo + flipDists[activeFlip];
+    } else {
+      var cur = pageAtScroll(y);
+      lo = cur > 0 ? flipStarts[cur - 1] : 0;
+      hi = cur < 5 ? flipStarts[cur] + flipDists[cur]
+        : Math.max(0, document.documentElement.scrollHeight -
+             window.innerHeight);
+    }
+    if (now < scrollLockUntil){
+      lo = Math.max(lo, scrollLockLo);
+      hi = Math.min(hi, scrollLockHi);
+    }
+    return [lo, hi];
+  }
+  /* roda mouse / trackpad / sentuhan digerakkan sendiri:
+     delta-nya ditampung ke driveTarget yang dibatasi bukaan
+     lembaran yang lagi jalan, lalu posisi scroll mengejarnya
+     per frame. Momentum bawaan browser nggak lagi dipakai —
+     dia yang dulu kebablasan melewati beberapa lembaran
+     sebelum lembaran sebelumnya selesai menutup, apalagi
+     scroll naik dari halaman terakhir, sampai halamannya
+     terasa melompat langsung ke karya/proses/foto. Satu
+     gerakan scroll sekarang membalik satu lembaran; gerakan
+     berikutnya sesudah jeda singkat baru membalik lagi.
+     Ctrl+roda (zoom) dan cubit dua jari nggak diganggu. */
+  /* kunci di ujung bukaan: tenggatnya dipasang SEKALI pas
+     pertama kali scroll menabrak ujungnya, nggak diperpanjang
+     tiap tabrakan berikutnya. Dulu tiap kejadian roda/sentuhan
+     yang tertahan memperpanjang kuncinya 320ms lagi, jadi
+     selama pembaca terus scroll (momentum trackpad, roda
+     diputar berkali-kali, jari terus menggeser) kuncinya
+     nggak pernah lepas: halaman berhenti di halaman kedua
+     dan proses/karya/kontak kayak hilang. Sekarang kuncinya
+     lepas sendiri 650ms sesudah tabrakan pertama — cukup buat
+     menyerap sisa momentum satu gerakan, dan gerakan
+     berikutnya sesudah itu membalik lembaran selanjutnya. */
+  function lockScrollBounds(bounds, now){
+    if (now < scrollLockUntil) return;
+    scrollLockLo = bounds[0];
+    scrollLockHi = bounds[1];
+    scrollLockUntil = now + 650;
+  }
+  function driveBy(delta, now){
+    var bounds = scrollBounds(window.scrollY, now);
+    var base = driveTarget == null ? window.scrollY : driveTarget;
+    var want = base + delta;
+    var clamped = clamp(want, bounds[0], bounds[1]);
+    if (clamped !== want) lockScrollBounds(bounds, now);
+    driveTarget = clamped;
+  }
+  window.addEventListener("wheel", function(e){
+    if (loading || navAnim || e.ctrlKey) return;
+    e.preventDefault();
+    var delta = e.deltaY *
+      (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? vh0 : 1);
+    driveBy(delta, frameNow);
+  }, { passive: false });
+  var touchDriveY = null, touchDriveT = 0, touchDriveVel = 0;
+  document.addEventListener("touchstart", function(e){
+    if (loading || navAnim || e.touches.length !== 1){
+      touchDriveY = null; return;
+    }
+    touchDriveY = e.touches[0].clientY;
+    touchDriveT = e.timeStamp;
+    touchDriveVel = 0;
+    if (driveTarget == null) driveTarget = window.scrollY;
+  }, { passive: true });
+  document.addEventListener("touchmove", function(e){
+    if (loading || navAnim || touchDriveY == null ||
+        e.touches.length !== 1) return;
+    e.preventDefault();
+    var y = e.touches[0].clientY;
+    var delta = touchDriveY - y;
+    touchDriveY = y;
+    /* kecepatan jari dari waktu kejadiannya sendiri; tenggat
+       kunci scroll tetap jam frame (lihat frameNow) */
+    if (e.timeStamp > touchDriveT)
+      touchDriveVel = delta / (e.timeStamp - touchDriveT) * 1000;
+    touchDriveT = e.timeStamp;
+    driveBy(delta, frameNow);
+  }, { passive: false });
+  document.addEventListener("touchend", function(){
+    if (touchDriveY == null) return;
+    touchDriveY = null;
+    /* lepas jari dengan momentum: cukup selesaikan bukaan
+       yang lagi jalan, jangan lanjut ke lembaran berikutnya */
+    if (Math.abs(touchDriveVel) > 240 && driveTarget != null){
+      var bounds = scrollBounds(window.scrollY, frameNow);
+      driveTarget = touchDriveVel > 0 ? bounds[1] : bounds[0];
+      lockScrollBounds(bounds, frameNow);
+    }
+  }, { passive: true });
+
+  function governScroll(y, now){
+    if (navTargetY != null){
+      if (Math.abs(y - navTargetY) <= 2 || now > navJumpUntil){
+        /* sudah sampai tujuan: pengecualiannya langsung
+           dicabut, jangan menyisakan jendela bebas scroll
+           yang bisa dipakai momentum buat melompat halaman */
+        navTargetY = null;
+        navJumpUntil = 0;
+      } else return y;
+    }
+    if (now < navJumpUntil) return y;
+    var bounds = scrollBounds(y, now);
+    var lo = bounds[0], hi = bounds[1];
+    /* momentum yang menabrak ujung bukaan dikunci sebentar di
+       bukaan itu (lihat scrollBounds): sesudah lembarannya
+       selesai berbalik pun sisa momentumnya nggak boleh
+       langsung lanjut membalik lembaran berikutnya. Kuncinya
+       lepas sendiri 650ms sesudah tabrakan pertama (nggak
+       diperpanjang tabrakan berikutnya, lihat
+       lockScrollBounds), dan scroll balik arah di dalam
+       bukaan yang sama tetap boleh. */
+    if (y < lo){
+      lockScrollBounds(bounds, now);
+      instantScroll(lo); scrollTrackY = lo; return lo;
+    }
+    if (y > hi){
+      lockScrollBounds(bounds, now);
+      instantScroll(hi); scrollTrackY = hi; return hi;
+    }
+    return y;
+  }
+
   function updatePageFlip(now){
     var y = window.scrollY;
     var dt = flipLastT ? clamp(now - flipLastT, 1, 50) : 16;
     flipLastT = now;
+    if (loading){ flipLastY = y; return; }  /* welcome nggak dibalik */
+    if (navAnim){
+      /* lompatan menu digerakkan sendiri per frame sampai
+         tujuan: smooth scroll bawaan browser bisa dibatalkan
+         di tengah jalan (DOM tempelan berubah, perangkat
+         lambat) dan berhenti satu halaman lebih awal */
+      var nt = clamp((now - navAnim.start) / navAnim.dur, 0, 1);
+      y = navAnim.from + (navAnim.to - navAnim.from) * ease(nt);
+      instantScroll(y);
+      if (nt >= 1){
+        y = navAnim.to; navAnim = null;
+        navTargetY = null; navJumpUntil = 0;
+      }
+    } else if (driveTarget != null){
+      var gap = driveTarget - y;
+      if (Math.abs(gap) < 1){
+        y = driveTarget;
+        driveTarget = null;
+      } else {
+        /* langkah pengejarannya jangan sampai di bawah 1px:
+           posisi scroll browser dibulatkan ke piksel utuh, jadi
+           langkah 0,4px hilang begitu saja dan frame berikutnya
+           menghitung dari posisi yang sama persis. Itu yang bikin
+           scroll trackpad (delta kecil-kecil) berhenti selamanya
+           2px sebelum ujung bukaan — halaman berhenti di "tentang
+           aku", lembarannya nggak pernah selesai berbalik, dan
+           scroll berikutnya cuma menabrak kunci yang sama.
+           Roda mouse lolos karena langkahnya besar. Sekarang
+           pengejarannya selalu maju minimal 1px per frame
+           sampai targetnya tercapai. */
+        var step = gap * (1 - Math.exp(-dt / 70));
+        if (Math.abs(step) < 1)
+          step = (gap > 0 ? 1 : -1) * Math.min(1, Math.abs(gap));
+        y += step;
+        if (Math.abs(driveTarget - y) < 1){
+          y = driveTarget;
+          driveTarget = null;
+        }
+      }
+      instantScroll(y);
+    } else y = governScroll(y, now);
     var scrollDy = y - flipLastY;
     flipLastY = y;
-    if (loading) return;   /* welcome nggak ikut dibalik */
     /* bukaan mana yang lagi dilewati scroll */
     var zone = -1;
     for (var zi = 0; zi <= 4; zi++)
       if (y > flipStarts[zi] && y < flipStarts[zi] + flipDists[zi]) zone = zi;
+    /* Scroll cepat/lompat jauh bisa kebablasan melewati zona
+       lembaran yang lagi aktif sebelum lembarannya sempat
+       selesai berbalik. Dulu keadaan lembarannya tertinggal di
+       zona lama: halaman berikutnya tetap ditempel menutupi
+       layar walau scroll sudah beberapa halaman lewat, dan
+       pas lembaran lama akhirnya selesai, scroll sudah di luar
+       semua zona — nggak ada lembaran baru yang mulai, tulisan
+       halaman tujuan tertahan selamanya, halaman kosong.
+       Sekarang kalau scroll sudah jauh melewati zona aktif
+       (atau melompati satu zona utuh), keadaannya langsung
+       dipindah ke zona scroll yang sebenarnya: halaman yang
+       kelewat tintanya langsung jadi, halaman tujuan ditulis
+       pena dengan urutan buku yang sama. Lewat sedikit saja
+       (baru menyentuh zona berikutnya) lembarannya tetap
+       menyelesaikan bukaannya seperti biasa. */
+    if (activeFlip >= 0 && zone !== activeFlip){
+      var aStart = flipStarts[activeFlip];
+      var aEnd = aStart + flipDists[activeFlip];
+      var over = y >= aEnd ? y - aEnd : aStart - y;
+      var zoneJump = zone >= 0 && Math.abs(zone - activeFlip) > 1;
+      var nearEnd = y >= aEnd ? flipCur > 0.85 : flipCur < 0.15;
+      /* scroll sudah benar-benar keluar zona lembaran ini:
+         selesaikan keadaannya SEKARANG dan pindah ke zona
+         sebenarnya di frame yang sama — jangan ditahan
+         berlama-lama di zona lama lalu melompat. Pengecualian
+         cuma lembaran yang lagi ditahan nunggu pena (gate):
+         dia memang harus menunggu tulisannya selesai, dan
+         penjaga scroll menahan scroll-nya di ujung bukaan. */
+      if (zoneJump || over > vh0 * 0.38 ||
+          (over > vh0 * 0.10 && nearEnd) ||
+          (gateFlip !== activeFlip && over > 2)){
+        var fromFlip = activeFlip;
+        var movingDown = zone > fromFlip ||
+          (zone < 0 && y > aStart);
+        gateFlip = -1;
+        gateTarget = 0;
+        flipCatchUp = false;
+        if (movingDown){
+          var lastPast = zone >= 0 ? zone - 1 : 4;
+          for (var fp = fromFlip; fp <= lastPast; fp++)
+            forceFinishPage(fp);
+          settleGatePage = zone;
+        } else settleGatePage = -1;
+        activeFlip = -1;
+        flipCur = 0;
+        flipVel = 0;
+        flipCoverX = 0;
+        flipApplied = -1;
+        renderedPage = -1;
+      }
+    }
     if (activeFlip < 0 && zone >= 0){
       activeFlip = zone;
       flipCur = clamp((y - flipStarts[zone]) / flipDists[zone], 0, 1);
+      flipTarget = flipCur;
+      flipCoverX = flipCur >= 0.93
+        ? 0 : document.documentElement.clientWidth;
       flipVel = 0;
       flipApplied = -1;
       renderedPage = -1;
@@ -2610,34 +3235,44 @@
          tertutup dulu, tulisan diselesaikan, baru dibuka.
          Masuk dari atas (scroll naik, lembaran lagi menutup)
          nggak ditahan — itu bukan membuka halaman baru. */
-      if (scrollDy >= 0 && now >= navJumpUntil &&
-          !isPageWritten(zone)){
+      if ((scrollDy >= 0 || settleGatePage === zone) &&
+          now >= navJumpUntil && !isPageWritten(zone)){
         gateFlip = zone;
         gateSince = now;
         gateTarget = flipCur;
         flipCur = 0;
+        flipCoverX = document.documentElement.clientWidth;
         ensurePageWriting(zone);
       }
+      settleGatePage = -1;
     }
     var inZone = activeFlip >= 0;
     if (inZone !== flipZone){
       flipZone = inZone;
       document.body.classList.toggle("flip-zone", inZone);
     }
-    /* halaman berikutnya ditempel diam selama lembaran berbalik;
-       updatePin cuma menyentuh DOM pas tempelannya berubah */
-    updatePin();
+    /* tempelan semua halaman disamakan dengan keadaan buku:
+       yang dibaca diam, berikutnya diam di bawah lembaran,
+       sisanya sudah ditempel transparan biar scroll cepat
+       nggak bisa menyeretnya masuk layar dari bawah */
+    ensureBookPins();
     if (activeFlip < 0){
-      applyOutgoingVisibility();
+      flipCoverX = 0;
       if (sheetMode){
         setSheetVisible(false);
         if (pageShadowEl) pageShadowEl.style.opacity = "0";
         if (pageShadeEl) pageShadeEl.style.opacity = "0";
       }
+      /* nggak ada lembaran yang berbalik: halaman yang lagi
+         dibaca harus ditulis pena, bukan kosong ditinggal —
+         ini yang dulu macet sesudah scroll lompat jauh */
+      ensureCurrentPage(now);
       return;
     }
     var i = activeFlip;
     var target = clamp((y - flipStarts[i]) / flipDists[i], 0, 1);
+    flipTarget = target;
+    cleanupPending(now);
     /* arah berbalik turun lagi selagi lembaran masih rata dan
        tulisan belum beres (mis. sempat scroll naik sedikit):
        tahan dulu juga, jangan sampai lembaran kebuka duluan */
@@ -2659,7 +3294,6 @@
            halaman tampil biasa dan pena lanjut menulis santai */
         gateFlip = -1;
         gateTarget = 0;
-        clearOutgoingPin();
       } else if (skipGate){
         /* klik menu / lompat jauh: jangan kunci navigasi di
            antrean pena — tinta langsung jadi, lembaran menyusul
@@ -2667,7 +3301,6 @@
         forceFinishPage(i);
         gateFlip = -1;
         gateTarget = 0;
-        clearOutgoingPin();
         flipCatchUp = true;
         flipCatchUpRate = 3.2;
       } else if (isPageWritten(i)){
@@ -2676,7 +3309,6 @@
            tangan — bukan melompat ke posisi scroll */
         gateFlip = -1;
         gateTarget = 0;
-        clearOutgoingPin();
         flipCatchUp = true;
         flipCatchUpRate = 1.35;
       } else {
@@ -2686,8 +3318,8 @@
            bukaan — lihat trackScrollSpeed) */
         flipCur = 0;
         flipVel = 0;
-        updateOutgoingPin();
-        applyOutgoingVisibility();
+        flipCoverX = document.documentElement.clientWidth;
+        ensureBookPins();
         setSheetVisible(false);
         if (pageShadowEl) pageShadowEl.style.opacity = "0";
         if (pageShadeEl) pageShadeEl.style.opacity = "0";
@@ -2705,14 +3337,24 @@
       }
     }
     var prev = flipCur;
-    if (flipCatchUp){
-      var maxStep = flipCatchUpRate * dt / 1000;
-      if (Math.abs(target - flipCur) <= maxStep){
-        flipCur = target;
-        flipCatchUp = false;
-      } else {
-        flipCur += (target > flipCur ? maxStep : -maxStep);
-      }
+    var outsideZone = y < flipStarts[i] ||
+      y > flipStarts[i] + flipDists[i];
+    if (flipCatchUp || outsideZone){
+      /* menyusul posisi scroll dengan kecepatan kertas. Tapi
+         kalau scroll sudah melewati zona lembaran ini, atau
+         arahnya dibalik menutup lagi di tengah susulan,
+         lembarannya harus nurut tangan pembaca dengan cepat —
+         dulu dia tetap menyusul pelan melawan arah scroll,
+         halaman berikutnya tertempel menutupi layar dan
+         bukunya terasa bergetar/tertinggal. */
+      var rate = flipCatchUp ? flipCatchUpRate : 3.2;
+      var gapAbs = Math.abs(target - flipCur);
+      if (outsideZone) rate = Math.max(rate, 3.2 + gapAbs * 3);
+      else if (target < flipCur)
+        rate = Math.max(rate, 2.4, gapAbs * 8);
+      var maxStep = rate * dt / 1000;
+      flipCur += clamp(target - flipCur, -maxStep, maxStep);
+      if (flipCur === target) flipCatchUp = false;
     }
     else if (Math.abs(target - flipCur) < 0.0012) flipCur = target;
     else flipCur += (target - flipCur) * (1 - Math.exp(-dt / 20));
@@ -2720,20 +3362,22 @@
        tepi bebasnya tertinggal; berhenti, lenturannya rileks */
     var instVel = (flipCur - prev) / dt * 1000;
     flipVel += (instVel - flipVel) * (1 - Math.exp(-dt / 55));
-    applyOutgoingVisibility();
+    /* sebelum lembaran digambar: halaman aslinya dilepas dari
+       tempelan + disembunyikan (tekstur kertasnya diukur dari
+       posisi alaminya), halaman berikutnya tampil diam */
+    ensureBookPins();
     if (flipCur <= 0.0005 && target === 0){
       /* tertutup rata lagi: halaman aslinya yang tampil */
       activeFlip = -1;
       gateFlip = -1;
       gateTarget = 0;
       flipCatchUp = false;
-      clearOutgoingPin();
-      updatePin();
       flipApplied = 0;
+      flipCoverX = document.documentElement.clientWidth;
       setSheetVisible(false);
       if (pageShadowEl) pageShadowEl.style.opacity = "0";
       if (pageShadeEl) pageShadeEl.style.opacity = "0";
-      applyOutgoingVisibility();
+      ensureBookPins();
       return;
     }
     if (flipCur >= 0.999 && target === 1){
@@ -2743,13 +3387,12 @@
       gateFlip = -1;
       gateTarget = 0;
       flipCatchUp = false;
-      clearOutgoingPin();
-      updatePin();
       flipApplied = 2;
+      flipCoverX = 0;
       setSheetVisible(false);
       if (pageShadowEl) pageShadowEl.style.opacity = "0";
       if (pageShadeEl) pageShadeEl.style.opacity = "0";
-      applyOutgoingVisibility();
+      ensureBookPins();
       releasePendingFor(i + 1);
       return;
     }
@@ -2778,6 +3421,7 @@
        bukan kepotong layar */
     var sheetScale = 1 - 0.085 * belly;
     var coverInfo = sheetCover(e, belly, lagF, shiftPx, sheetScale);
+    flipCoverX = coverInfo.cover;
     if (glReady){
       setSheetVisible(true, i);
       drawSheetTexture(now, false);
@@ -2868,6 +3512,7 @@
   var idleLastT = 0, trailY = -1;
   function idleLoop(now){
     if (window.__staticFallback) return;
+    frameNow = now;
     trackScrollSpeed(now);
     updatePageFlip(now);
     /* jejak titik tepi kanan diperbarui di frame yang sama dengan
@@ -2926,8 +3571,18 @@
     gen++;
     queue = []; queued = {}; finished = {}; busy = false;
     currentJob = null;
-    writeEls.forEach(function(el){ hideText(el); el.style.pointerEvents = ""; });
-    drawEls.forEach(function(el){ el.classList.remove("done"); });
+    ensurePage = -1;
+    writeEls.forEach(function(el){
+      el._revealPos = 0;
+      el._circleP = 0;
+      hideText(el);
+      el.style.pointerEvents = "";
+    });
+    drawEls.forEach(function(el){
+      el._photoP = 0;
+      el._heartP = 0;
+      el.classList.remove("done");
+    });
     if (photoEl){ photoEl.style.opacity = ""; photoEl.style.clipPath = ""; }
     circleEls.forEach(function(ell){ ell.style.strokeDashoffset = "100"; });
     if (heartPath) heartPath.style.strokeDashoffset = String(heartLen);
@@ -3028,6 +3683,7 @@
     if (loaderFinished) return;
     loaderFinished = true;
     loading = false;
+    ensureBookPins();
     window.__loaderDone = true;
     window.__loaderEverDone = true;
     document.documentElement.classList.remove("loading");
@@ -3287,10 +3943,53 @@
   /* klik menu = lompat halaman atas kemauan sendiri: urutan
      "tulisan selesai dulu baru lembaran dibuka" dilewati sebentar
      biar navigasinya nggak kekunci antrean pena tiap halaman */
+  var pageByHash = { "#atas": 0, "#tentang": 1, "#proses": 2,
+                     "#karya": 3, "#kontak": 4 };
+  function goToPage(page){
+    driveTarget = null;
+    navTargetY = page === 0 ? 0 : pageTops[page];
+    navJumpUntil = frameNow + 6000;
+    navAnim = { from: window.scrollY, to: navTargetY,
+      start: frameNow,
+      dur: clamp(480 + Math.abs(navTargetY - window.scrollY) * 0.32,
+                 480, 1600) };
+  }
+  /* pembaca mengambil alih scroll di tengah lompatan menu:
+     animasinya batal, penjaga scroll berlaku lagi dari
+     posisi saat ini */
+  ["wheel", "touchstart"].forEach(function(type){
+    window.addEventListener(type, function(){
+      if (navAnim){
+        navAnim = null; navTargetY = null; navJumpUntil = 0;
+      }
+    }, { passive: true });
+  });
   document.querySelectorAll("nav a,.logo").forEach(function(a){
-    a.addEventListener("click", function(){
-      navJumpUntil = performance.now() + 2200;
+    a.addEventListener("click", function(e){
+      var page = pageByHash[a.getAttribute("href")];
+      if (page === undefined) return;
+      e.preventDefault();
+      try { history.pushState(null, "", a.getAttribute("href")); }
+      catch (err) {}
+      goToPage(page);
     });
+  });
+  window.addEventListener("popstate", function(){
+    var page = pageByHash[window.location.hash];
+    if (page !== undefined && !loading) goToPage(page);
+  });
+  /* tombol End/Home = lompatan atas kemauan sendiri juga:
+     penjaga scroll per lembaran jangan menahannya */
+  document.addEventListener("keydown", function(e){
+    if (["ArrowDown","ArrowUp","PageDown","PageUp"," "]
+        .indexOf(e.key) >= 0) driveTarget = null;
+    if (e.key === "End" || e.key === "Home"){
+      driveTarget = null;
+      navTargetY = e.key === "End"
+        ? Math.max(0, document.documentElement.scrollHeight -
+             window.innerHeight) : 0;
+      navJumpUntil = frameNow + 1200;
+    }
   });
 
   /* ---------- tombol putar lagi animasi masuknya ----------
@@ -3333,7 +4032,11 @@
   document.getElementById("replay").addEventListener("click", function(){
     if (loading) return;
     resetPage();
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    navTargetY = 0;
+    navJumpUntil = frameNow + 6000;
+    navAnim = { from: window.scrollY, to: 0,
+      start: frameNow,
+      dur: clamp(480 + window.scrollY * 0.32, 480, 1600) };
     setTimeout(enqueueIntro, 380);
   });
 
