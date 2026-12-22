@@ -984,29 +984,40 @@
      ini pena tetap menulis menembus kertas yang sudah berbalik
      atau menulis halaman yang sudah ditinggal scroll. */
   function animate(dur, fn, done, guard){
-    var myGen = gen, elapsed = 0, last = null;
+    var myGen = gen, elapsed = 0, last = null, settled = false;
+    /* done cuma boleh sekali, dan error apa pun di tengah
+       pekerjaan harus tetap menyelesaikannya: antrean pena
+       yang macet bikin lembaran tertahan nunggu tulisan yang
+       nggak akan pernah beres — halaman terasa berhenti. */
+    function finish(v){
+      if (settled) return;
+      settled = true;
+      done(v);
+    }
     function frame(now){
       if (window.__staticFallback) return;  /* mode statis: berhenti */
       if (myGen !== gen) return;            /* dibatalkan replay */
-      if (last === null) last = now;
-      if (guard){
-        var g = guard();
-        if (g === "pause"){
-          last = now;
-          requestAnimationFrame(frame);
-          return;
+      try {
+        if (last === null) last = now;
+        if (guard){
+          var g = guard();
+          if (g === "pause"){
+            last = now;
+            requestAnimationFrame(frame);
+            return;
+          }
+          if (g === "abort" || g === "finish"){ finish(g); return; }
         }
-        if (g === "abort" || g === "finish"){ done(g); return; }
-      }
-      elapsed += (now - last) * writeSpeed; /* tempo ngikutin scroll turun */
-      last = now;
-      var t = Math.min(1, elapsed / dur);
-      var r = fn(t);
-      /* fn minta berhenti: false = sudah ke-scroll lewat (langsung jadi),
-         "below" = elemen keluar layar ke bawah (tunda, tulis nanti),
-         "abort" = keadaan berubah di tengah jalan (tunda, simpan tinta) */
-      if (r === false || r === "below" || r === "abort"){ done(r); return; }
-      if (t < 1) requestAnimationFrame(frame); else done(true);
+        elapsed += (now - last) * writeSpeed; /* tempo ngikutin scroll turun */
+        last = now;
+        var t = Math.min(1, elapsed / dur);
+        var r = fn(t);
+        /* fn minta berhenti: false = sudah ke-scroll lewat (langsung jadi),
+           "below" = elemen keluar layar ke bawah (tunda, tulis nanti),
+           "abort" = keadaan berubah di tengah jalan (tunda, simpan tinta) */
+        if (r === false || r === "below" || r === "abort"){ finish(r); return; }
+        if (t < 1) requestAnimationFrame(frame); else finish(true);
+      } catch (e) { finish("finish"); }
     }
     requestAnimationFrame(frame);
   }
@@ -1392,16 +1403,10 @@
   var gateFlip = -1, gateTarget = 0, gateSince = 0;
   var flipCatchUp = false, flipCatchUpRate = 1.35;
   var navJumpUntil = 0, navTargetY = null, navAnim = null;
-  /* satu jam buat semua tenggat scroll/lembaran: waktu frame
-     animasi terakhir. Dulu tenggat kunci scroll ditulis pakai
-     performance.now() di kejadian roda/sentuhan tapi dibaca
-     pakai waktu frame di idleLoop — dua jam yang di sebagian
-     browser/pratinjau jalannya nggak seiring, jadi kuncinya
-     bisa nggak lepas-lepas dan halaman berhenti di halaman
-     kedua, sisanya kayak hilang. */
+  /* satu jam buat semua tenggat lembaran/menu: waktu frame
+     animasi terakhir, biar tenggat yang dipasang dari klik
+     menu dibaca dengan jam yang sama di idleLoop. */
   var frameNow = 0;
-  var scrollLockLo = 0, scrollLockHi = 0, scrollLockUntil = 0;
-  var driveTarget = null;   /* tujuan scroll dari roda/sentuhan */
   var currentJob = null, flipLastY = 0;
   /* flipCoverX = titik paling kanan yang masih ditutupi lembaran
      yang lagi berbalik (diatur updatePageFlip tiap frame);
@@ -2967,156 +2972,35 @@
     gl.drawElements(gl.TRIANGLES, glIndexCount, gl.UNSIGNED_SHORT, 0);
   }
 
-  /* penjaga scroll per lembaran: scroll cuma boleh bergerak di
-     dalam bukaan yang lagi jalan (atau masuk satu bukaan dari
-     halaman yang lagi dibaca). Dulu momentum scroll — apalagi
-     scroll naik dari halaman terakhir — bisa kebablasan
-     melewati beberapa bukaan sebelum lembaran sebelumnya
-     sempat menutup, lalu keadaannya dipindah paksa ke zona
-     scroll yang sebenarnya: halaman terasa melompat langsung
-     ke karya/proses/foto. Sekarang lembaran yang lagi berbalik
-     harus selesai dulu (rebah penuh / tertutup rata) sebelum
-     scroll boleh lanjut ke bukaan berikutnya, jadi halaman
-     selalu berbalik satu-satu berurutan kayak buku asli.
-     Lompatan atas kemauan sendiri (klik menu, tombol tulis
-     lagi) dikecualikan lewat navTargetY; lompatan jauh lain
-     (cari teks di halaman, tombol End/Home) tetap boleh —
-     penjaganya menjaga dari posisi barunya, bukan menarik
-     balik ke posisi lama. */
+  /* Scroll digerakkan browser sendiri, BUKAN ditahan JS.
+     Dulu roda mouse/trackpad dan sentuhan ditahan
+     preventDefault, delta-nya ditampung, lalu posisi scroll
+     dikejar JS per frame dan dibatasi kunci per bukaan
+     lembaran. Di sebagian perangkat/browser jalur itu mati
+     total: scroll ke bawah nggak bergerak sama sekali,
+     sementara tombol menu tetap bisa lompat halaman (dia
+     jalur lain). Sekarang nggak ada yang menahan roda,
+     sentuhan, keyboard, atau scrollbar — browser yang
+     menggulir seperti halaman web biasa, dan lembaran buku
+     di updatePageFlip cuma mengikuti posisi scroll yang
+     sebenarnya. Keadaan lembaran selalu dihitung dari
+     posisi scroll saat ini juga, jadi scroll secepat apa
+     pun membalik lembaran berurutan satu-satu (hero ->
+     tentang -> proses -> karya -> kontak -> penutup),
+     nggak bisa melompat ngaco ke halaman lain. */
   function instantScroll(y){
-    /* scroll-behavior:smooth di CSS jangan ikut menghaluskan
-       penjaga scroll — clamp-nya harus seketika, kalau nggak
-       dia melawan momentum dan halamannya bergetar */
-    try { window.scrollTo({ top: y, behavior: "instant" }); }
-    catch (e) { window.scrollTo(0, y); }
-  }
-  function scrollBounds(y, now){
-    var lo, hi;
-    if (activeFlip >= 0){
-      lo = flipStarts[activeFlip];
-      hi = lo + flipDists[activeFlip];
-    } else {
-      var cur = pageAtScroll(y);
-      lo = cur > 0 ? flipStarts[cur - 1] : 0;
-      hi = cur < 5 ? flipStarts[cur] + flipDists[cur]
-        : Math.max(0, document.documentElement.scrollHeight -
-             window.innerHeight);
-    }
-    if (now < scrollLockUntil){
-      lo = Math.max(lo, scrollLockLo);
-      hi = Math.min(hi, scrollLockHi);
-    }
-    return [lo, hi];
-  }
-  /* roda mouse / trackpad / sentuhan digerakkan sendiri:
-     delta-nya ditampung ke driveTarget yang dibatasi bukaan
-     lembaran yang lagi jalan, lalu posisi scroll mengejarnya
-     per frame. Momentum bawaan browser nggak lagi dipakai —
-     dia yang dulu kebablasan melewati beberapa lembaran
-     sebelum lembaran sebelumnya selesai menutup, apalagi
-     scroll naik dari halaman terakhir, sampai halamannya
-     terasa melompat langsung ke karya/proses/foto. Satu
-     gerakan scroll sekarang membalik satu lembaran; gerakan
-     berikutnya sesudah jeda singkat baru membalik lagi.
-     Ctrl+roda (zoom) dan cubit dua jari nggak diganggu. */
-  /* kunci di ujung bukaan: tenggatnya dipasang SEKALI pas
-     pertama kali scroll menabrak ujungnya, nggak diperpanjang
-     tiap tabrakan berikutnya. Dulu tiap kejadian roda/sentuhan
-     yang tertahan memperpanjang kuncinya 320ms lagi, jadi
-     selama pembaca terus scroll (momentum trackpad, roda
-     diputar berkali-kali, jari terus menggeser) kuncinya
-     nggak pernah lepas: halaman berhenti di halaman kedua
-     dan proses/karya/kontak kayak hilang. Sekarang kuncinya
-     lepas sendiri 650ms sesudah tabrakan pertama — cukup buat
-     menyerap sisa momentum satu gerakan, dan gerakan
-     berikutnya sesudah itu membalik lembaran selanjutnya. */
-  function lockScrollBounds(bounds, now){
-    if (now < scrollLockUntil) return;
-    scrollLockLo = bounds[0];
-    scrollLockHi = bounds[1];
-    scrollLockUntil = now + 650;
-  }
-  function driveBy(delta, now){
-    var bounds = scrollBounds(window.scrollY, now);
-    var base = driveTarget == null ? window.scrollY : driveTarget;
-    var want = base + delta;
-    var clamped = clamp(want, bounds[0], bounds[1]);
-    if (clamped !== want) lockScrollBounds(bounds, now);
-    driveTarget = clamped;
-  }
-  window.addEventListener("wheel", function(e){
-    if (loading || navAnim || e.ctrlKey) return;
-    e.preventDefault();
-    var delta = e.deltaY *
-      (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? vh0 : 1);
-    driveBy(delta, frameNow);
-  }, { passive: false });
-  var touchDriveY = null, touchDriveT = 0, touchDriveVel = 0;
-  document.addEventListener("touchstart", function(e){
-    if (loading || navAnim || e.touches.length !== 1){
-      touchDriveY = null; return;
-    }
-    touchDriveY = e.touches[0].clientY;
-    touchDriveT = e.timeStamp;
-    touchDriveVel = 0;
-    if (driveTarget == null) driveTarget = window.scrollY;
-  }, { passive: true });
-  document.addEventListener("touchmove", function(e){
-    if (loading || navAnim || touchDriveY == null ||
-        e.touches.length !== 1) return;
-    e.preventDefault();
-    var y = e.touches[0].clientY;
-    var delta = touchDriveY - y;
-    touchDriveY = y;
-    /* kecepatan jari dari waktu kejadiannya sendiri; tenggat
-       kunci scroll tetap jam frame (lihat frameNow) */
-    if (e.timeStamp > touchDriveT)
-      touchDriveVel = delta / (e.timeStamp - touchDriveT) * 1000;
-    touchDriveT = e.timeStamp;
-    driveBy(delta, frameNow);
-  }, { passive: false });
-  document.addEventListener("touchend", function(){
-    if (touchDriveY == null) return;
-    touchDriveY = null;
-    /* lepas jari dengan momentum: cukup selesaikan bukaan
-       yang lagi jalan, jangan lanjut ke lembaran berikutnya */
-    if (Math.abs(touchDriveVel) > 240 && driveTarget != null){
-      var bounds = scrollBounds(window.scrollY, frameNow);
-      driveTarget = touchDriveVel > 0 ? bounds[1] : bounds[0];
-      lockScrollBounds(bounds, frameNow);
-    }
-  }, { passive: true });
-
-  function governScroll(y, now){
-    if (navTargetY != null){
-      if (Math.abs(y - navTargetY) <= 2 || now > navJumpUntil){
-        /* sudah sampai tujuan: pengecualiannya langsung
-           dicabut, jangan menyisakan jendela bebas scroll
-           yang bisa dipakai momentum buat melompat halaman */
-        navTargetY = null;
-        navJumpUntil = 0;
-      } else return y;
-    }
-    if (now < navJumpUntil) return y;
-    var bounds = scrollBounds(y, now);
-    var lo = bounds[0], hi = bounds[1];
-    /* momentum yang menabrak ujung bukaan dikunci sebentar di
-       bukaan itu (lihat scrollBounds): sesudah lembarannya
-       selesai berbalik pun sisa momentumnya nggak boleh
-       langsung lanjut membalik lembaran berikutnya. Kuncinya
-       lepas sendiri 650ms sesudah tabrakan pertama (nggak
-       diperpanjang tabrakan berikutnya, lihat
-       lockScrollBounds), dan scroll balik arah di dalam
-       bukaan yang sama tetap boleh. */
-    if (y < lo){
-      lockScrollBounds(bounds, now);
-      instantScroll(lo); scrollTrackY = lo; return lo;
-    }
-    if (y > hi){
-      lockScrollBounds(bounds, now);
-      instantScroll(hi); scrollTrackY = hi; return hi;
-    }
-    return y;
+    /* lompatan menu digerakkan per frame: scroll-behavior:
+       smooth di CSS jangan ikut menghaluskannya, kalau nggak
+       tiap frame animasi smooth di-restart dan gerakannya
+       merayap. Cara yang berlaku di semua browser: matikan
+       smooth-nya sesaat lewat style inline, scroll, lalu
+       kembalikan — semuanya sinkron dalam frame yang sama.
+       (Jangan pakai behavior:"instant": sebagian browser
+       menolak nilai itu.) */
+    var de = document.documentElement;
+    de.style.scrollBehavior = "auto";
+    window.scrollTo(0, y);
+    de.style.scrollBehavior = "";
   }
 
   function updatePageFlip(now){
@@ -3136,34 +3020,14 @@
         y = navAnim.to; navAnim = null;
         navTargetY = null; navJumpUntil = 0;
       }
-    } else if (driveTarget != null){
-      var gap = driveTarget - y;
-      if (Math.abs(gap) < 1){
-        y = driveTarget;
-        driveTarget = null;
-      } else {
-        /* langkah pengejarannya jangan sampai di bawah 1px:
-           posisi scroll browser dibulatkan ke piksel utuh, jadi
-           langkah 0,4px hilang begitu saja dan frame berikutnya
-           menghitung dari posisi yang sama persis. Itu yang bikin
-           scroll trackpad (delta kecil-kecil) berhenti selamanya
-           2px sebelum ujung bukaan — halaman berhenti di "tentang
-           aku", lembarannya nggak pernah selesai berbalik, dan
-           scroll berikutnya cuma menabrak kunci yang sama.
-           Roda mouse lolos karena langkahnya besar. Sekarang
-           pengejarannya selalu maju minimal 1px per frame
-           sampai targetnya tercapai. */
-        var step = gap * (1 - Math.exp(-dt / 70));
-        if (Math.abs(step) < 1)
-          step = (gap > 0 ? 1 : -1) * Math.min(1, Math.abs(gap));
-        y += step;
-        if (Math.abs(driveTarget - y) < 1){
-          y = driveTarget;
-          driveTarget = null;
-        }
-      }
-      instantScroll(y);
-    } else y = governScroll(y, now);
+    }
+    /* pengecualian lompatan menu/End/Home yang sudah lewat
+       tenggatnya dicabut, jangan menyisakan jendela bebas
+       yang bikin urutan tulisan-dulu dilewati terus */
+    if (!navAnim && navTargetY != null && now > navJumpUntil){
+      navTargetY = null;
+      navJumpUntil = 0;
+    }
     var scrollDy = y - flipLastY;
     flipLastY = y;
     /* bukaan mana yang lagi dilewati scroll */
@@ -3196,8 +3060,9 @@
          sebenarnya di frame yang sama — jangan ditahan
          berlama-lama di zona lama lalu melompat. Pengecualian
          cuma lembaran yang lagi ditahan nunggu pena (gate):
-         dia memang harus menunggu tulisannya selesai, dan
-         penjaga scroll menahan scroll-nya di ujung bukaan. */
+         dia memang harus menunggu tulisannya selesai dulu;
+         scroll-nya sendiri tetap bebas jalan, lembarannya
+         yang menyusul sesudah tulisan beres. */
       if (zoneJump || over > vh0 * 0.38 ||
           (over > vh0 * 0.10 && nearEnd) ||
           (gateFlip !== activeFlip && over > 2)){
@@ -3326,11 +3191,16 @@
         /* pengaman anti-macat: kalau nggak ada pekerjaan pena
            halaman ini yang jalan/antre (mis. sisanya di luar
            layar di layar sangat pendek) atau penahannya kelamaan,
-           tinta langsung jadi biar buku nggak kekunci selamanya */
+           tinta langsung jadi biar buku nggak kekunci selamanya.
+           Batasnya jangan kelamaan: pembaca yang sudah scroll
+           sampai ujung bukaan jelas mau membalik halaman —
+           ditahan lebih dari 3,5 detik rasanya halaman berhenti
+           dan halaman berikutnya hilang, bukan pena lagi nulis. */
         if (!pageJobQueued(i)){
           ensurePageWriting(i);
           if (!pageJobQueued(i)) forceFinishPage(i);
-        } else if (now - gateSince > 16000){
+        } else if ((gateTarget > 0.85 && now - gateSince > 3500) ||
+                   now - gateSince > 12000){
           forceFinishPage(i);
         }
         return;
@@ -3512,6 +3382,14 @@
   var idleLastT = 0, trailY = -1;
   function idleLoop(now){
     if (window.__staticFallback) return;
+    /* satu error di tengah frame nggak boleh membunuh loop-nya:
+       loop mati = pengejar scroll mati sementara roda tetap
+       ditahan, halaman terkunci selamanya. Frame berikutnya
+       selalu dijadwalkan, error frame ini ditelan. */
+    try { idleFrame(now); } catch (e) {}
+    requestAnimationFrame(idleLoop);
+  }
+  function idleFrame(now){
     frameNow = now;
     trackScrollSpeed(now);
     updatePageFlip(now);
@@ -3525,7 +3403,7 @@
     }
     var dt = idleLastT ? clamp(now - idleLastT, 1, 50) : 16;
     idleLastT = now;
-    if (loading){ requestAnimationFrame(idleLoop); return; }
+    if (loading) return;
     if (!busy && parked){
       var px, py;
       if (activeFlip >= 0 && flipCur > 0.02 && flipCur < 0.9){
@@ -3553,7 +3431,6 @@
       } else if (Math.abs(mx - tip.x) > 0.05 || Math.abs(my - tip.y) > 0.05)
         place(mx, my, 38, 0);
     }
-    requestAnimationFrame(idleLoop);
   }
   requestAnimationFrame(idleLoop);
 
@@ -3946,7 +3823,6 @@
   var pageByHash = { "#atas": 0, "#tentang": 1, "#proses": 2,
                      "#karya": 3, "#kontak": 4 };
   function goToPage(page){
-    driveTarget = null;
     navTargetY = page === 0 ? 0 : pageTops[page];
     navJumpUntil = frameNow + 6000;
     navAnim = { from: window.scrollY, to: navTargetY,
@@ -3955,7 +3831,7 @@
                  480, 1600) };
   }
   /* pembaca mengambil alih scroll di tengah lompatan menu:
-     animasinya batal, penjaga scroll berlaku lagi dari
+     animasinya batal, scroll bawaan browser lanjut dari
      posisi saat ini */
   ["wheel", "touchstart"].forEach(function(type){
     window.addEventListener(type, function(){
@@ -3979,12 +3855,10 @@
     if (page !== undefined && !loading) goToPage(page);
   });
   /* tombol End/Home = lompatan atas kemauan sendiri juga:
-     penjaga scroll per lembaran jangan menahannya */
+     urutan tulisan-dulu-baru-lembaran dibuka dilewati
+     sebentar biar lompatannya nggak ditahan antrean pena */
   document.addEventListener("keydown", function(e){
-    if (["ArrowDown","ArrowUp","PageDown","PageUp"," "]
-        .indexOf(e.key) >= 0) driveTarget = null;
     if (e.key === "End" || e.key === "Home"){
-      driveTarget = null;
       navTargetY = e.key === "End"
         ? Math.max(0, document.documentElement.scrollHeight -
              window.innerHeight) : 0;
